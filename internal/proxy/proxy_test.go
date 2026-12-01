@@ -431,24 +431,24 @@ func TestConnect(t *testing.T) {
 		stmt        string
 		wantConnect bool
 		wantStmt    bool
-		wantAudit   string // "granted/level/scope_cap" from the connect record, when set
+		wantAudit   string // "granted/level" from the connect record, when set
 	}{
 		{"user binding reads", claims{}, mariOrderRead, "cloudsql-main/order", "SELECT count(*) FROM items", true, true, ""},
-		{"read binding cannot insert", claims{scope: "postgres:write"}, mariOrderRead, "cloudsql-main/order", "INSERT INTO items VALUES (2)", true, false, ""},
+		{"read binding cannot insert", claims{details: writeConsent()}, mariOrderRead, "cloudsql-main/order", "INSERT INTO items VALUES (2)", true, false, ""},
 		{"read binding cannot switch to the write group", claims{}, mariOrderRead, "cloudsql-main/order", "SET ROLE order_write", true, false, ""},
 		{"binding on one database does not open another", claims{}, mariOrderRead, "cloudsql-main/assignment", "", false, false, ""},
 		{"user names match case-insensitively", claims{user: "MARI@Example.com"}, mariOrderRead, "cloudsql-main/order", "SELECT 1", true, true, ""},
-		{"groups claim as a single string", claims{user: "ada@example.com", group: "postgres-admins", scope: "postgres:write"}, admins, "cloudsql-main/order", "UPDATE items SET id = id", true, true, ""},
+		{"groups claim as a single string", claims{user: "ada@example.com", group: "postgres-admins", details: writeConsent()}, admins, "cloudsql-main/order", "UPDATE items SET id = id", true, true, ""},
 		{"single-string group must match whole", claims{user: "ada@example.com", group: "postgres-admins interns"}, admins, "cloudsql-main/order", "", false, false, ""},
-		{"write binding with write scope updates", claims{scope: "postgres:write"}, mariOrderWrite, "cloudsql-main/order", "UPDATE items SET id = id", true, true, ""},
-		{"write binding still reads", claims{scope: "postgres:write"}, mariOrderWrite, "cloudsql-main/order", "SELECT count(*) FROM items", true, true, ""},
-		{"group pg-admin inserts with write scope", claims{user: "ada@example.com", groups: admin, scope: "postgres:write"}, admins, "cloudsql-main/assignment", "INSERT INTO items VALUES (3)", true, true, "write/write/write"},
-		{"read scope caps pg-admin at read", claims{user: "ada@example.com", groups: admin, scope: "openid postgres:read"}, admins, "cloudsql-main/order", "INSERT INTO items VALUES (4)", true, false, "write/read/read"},
-		{"no postgres scope is refused", claims{user: "ada@example.com", groups: admin, scope: "openid"}, admins, "cloudsql-main/order", "", false, false, "write/none/none"},
-		{"pg-admin cannot create tables", claims{groups: admin, scope: "postgres:write"}, admins, "cloudsql-main/order", "CREATE TABLE t (id int)", true, false, ""},
-		{"pg-admin cannot drop tables", claims{groups: admin, scope: "postgres:write"}, admins, "cloudsql-main/order", "DROP TABLE items", true, false, ""},
-		{"pg-reader with write scope stays read", claims{groups: admin, scope: "postgres:write"}, readers, "cloudsql-main/order", "DELETE FROM items", true, false, ""},
-		{"union of bindings takes the highest level", claims{groups: admin, scope: "postgres:write"}, readers + mariOrderWrite, "cloudsql-main/order", "UPDATE items SET id = id", true, true, ""},
+		{"write binding with write consent updates", claims{details: writeConsent()}, mariOrderWrite, "cloudsql-main/order", "UPDATE items SET id = id", true, true, ""},
+		{"write binding still reads", claims{details: writeConsent()}, mariOrderWrite, "cloudsql-main/order", "SELECT count(*) FROM items", true, true, ""},
+		{"group pg-admin inserts with write consent", claims{user: "ada@example.com", groups: admin, details: writeConsent()}, admins, "cloudsql-main/assignment", "INSERT INTO items VALUES (3)", true, true, "write/write"},
+		{"write scope without details caps pg-admin at read", claims{user: "ada@example.com", groups: admin, scope: "openid postgres:write"}, admins, "cloudsql-main/order", "INSERT INTO items VALUES (4)", true, false, "write/read"},
+		{"no postgres scope still reads", claims{user: "ada@example.com", groups: admin, scope: "openid"}, admins, "cloudsql-main/order", "SELECT count(*) FROM items", true, true, "write/read"},
+		{"pg-admin cannot create tables", claims{groups: admin, details: writeConsent()}, admins, "cloudsql-main/order", "CREATE TABLE t (id int)", true, false, ""},
+		{"pg-admin cannot drop tables", claims{groups: admin, details: writeConsent()}, admins, "cloudsql-main/order", "DROP TABLE items", true, false, ""},
+		{"pg-reader with write consent stays read", claims{groups: admin, details: writeConsent()}, readers, "cloudsql-main/order", "DELETE FROM items", true, false, ""},
+		{"union of bindings takes the highest level", claims{groups: admin, details: writeConsent()}, readers + mariOrderWrite, "cloudsql-main/order", "UPDATE items SET id = id", true, true, ""},
 		{"custom role with database * reads every database", claims{user: "bo@example.com", groups: []string{"analysts"}}, analysts, "cloudsql-main/assignment", "SELECT count(*) FROM items", true, true, ""},
 		{"other group matches nothing", claims{user: "bo@example.com", groups: []string{"interns"}}, admins + analysts, "cloudsql-main/order", "", false, false, ""},
 		{"pgauth-cli client is allowed", claims{client: "pgauth-cli"}, mariOrderRead, "cloudsql-main/order", "SELECT 1", true, true, ""},
@@ -472,11 +472,11 @@ func TestConnect(t *testing.T) {
 			}
 			if tt.wantAudit != "" {
 				j, o := audit.after(t, logged)
-				if got := fmt.Sprintf("%v/%v/%v", j["granted"], j["level"], j["scope_cap"]); got != tt.wantAudit {
-					t.Errorf("JSON granted/level/scope_cap = %s, want %s", got, tt.wantAudit)
+				if got := fmt.Sprintf("%v/%v", j["granted"], j["level"]); got != tt.wantAudit {
+					t.Errorf("JSON granted/level = %s, want %s", got, tt.wantAudit)
 				}
-				if got := fmt.Sprintf("%v/%v/%v", o["granted"], o["level"], o["scope_cap"]); got != tt.wantAudit {
-					t.Errorf("OTel granted/level/scope_cap = %s, want %s", got, tt.wantAudit)
+				if got := fmt.Sprintf("%v/%v", o["granted"], o["level"]); got != tt.wantAudit {
+					t.Errorf("OTel granted/level = %s, want %s", got, tt.wantAudit)
 				}
 				var bindings []string
 				for _, b := range j["bindings"].([]any) {
@@ -528,11 +528,11 @@ func TestAPI(t *testing.T) {
 		code     int
 		want     string // instance/db:level entries, comma-separated
 	}{
-		{"read scope caps pg-admin", claims{groups: []string{"postgres-admins"}}, admins, 200, "cloudsql-main/order:read,cloudsql-main/assignment:read"},
-		{"write scope keeps write", claims{groups: []string{"postgres-admins"}, scope: "postgres:write"}, admins, 200, "cloudsql-main/order:write,cloudsql-main/assignment:write"},
+		{"no details caps pg-admin at read", claims{groups: []string{"postgres-admins"}}, admins, 200, "cloudsql-main/order:read,cloudsql-main/assignment:read"},
+		{"write consent keeps write", claims{groups: []string{"postgres-admins"}, details: writeConsent()}, admins, 200, "cloudsql-main/order:write,cloudsql-main/assignment:write"},
 		{"one database binding", claims{}, binding("mari", "cloudsql-main.order.read", user(defaultUser)), 200, "cloudsql-main/order:read"},
 		{"no binding, empty list", claims{groups: []string{"interns"}}, admins, 200, ""},
-		{"no postgres scope, empty list", claims{groups: []string{"postgres-admins"}, scope: "openid"}, admins, 200, ""},
+		{"scope decides nothing", claims{groups: []string{"postgres-admins"}, scope: "openid"}, admins, 200, "cloudsql-main/order:read,cloudsql-main/assignment:read"},
 		{"expired token", claims{expired: true}, admins, 401, ""},
 		{"no token", claims{user: "-"}, admins, 401, ""},
 	}
@@ -579,6 +579,8 @@ func detail(id string, actions []string, tables ...string) map[string]any {
 
 func details(rows ...map[string]any) []map[string]any { return rows }
 
+func writeConsent() []map[string]any { return details(detail("*", []string{"write"})) }
+
 func TestAuthorizationDetails(t *testing.T) {
 	addr, store, audit, _ := startServer(t, func(cfg *config.Config) {
 		cfg.OIDC.AllowedClients = append(cfg.OIDC.AllowedClients, "poseidon-run")
@@ -587,7 +589,6 @@ func TestAuthorizationDetails(t *testing.T) {
 	if err := store.Update([]rbac.File{{Name: "row.yaml", Data: []byte(adminBinding)}}); err != nil {
 		t.Fatal(err)
 	}
-	write := "postgres:write"
 	t.Cleanup(func() {
 		_ = execAll(context.Background(), strings.Replace(shared.adminDSN, "/postgres?", "/order?", 1), []string{"DROP TABLE IF EXISTS audit, audit_old"})
 	})
@@ -602,31 +603,30 @@ func TestAuthorizationDetails(t *testing.T) {
 		wantTables  string // the connect record's tables, when set
 		before      string // run as the table owner in order first, when set
 	}{
-		{"declared update succeeds", claims{scope: write, details: run}, "UPDATE jobs SET state = 'failed'", true, true, "public.items:select,public.jobs:update", ""},
-		{"declared select succeeds", claims{scope: write, details: run}, "SELECT count(*) FROM items", true, true, "", ""},
-		{"undeclared update is denied", claims{scope: write, details: run}, "UPDATE items SET id = 2", true, false, "", ""},
-		{"update without select cannot read", claims{scope: write, details: run}, "SELECT count(*) FROM jobs", true, false, "", ""},
-		{"update with WHERE needs select too", claims{scope: write, details: run}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, false, "", ""},
-		{"update and select allow WHERE", claims{scope: write, details: details(detail("cloudsql-main/order", nil, "public.jobs:update,select"))}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "", ""},
-		{"read scope drops the update", claims{details: run}, "UPDATE jobs SET state = 'failed'", true, false, "public.items:select", ""},
-		{"insert uses the owned identity and serial sequences", claims{scope: write, details: details(detail("cloudsql-main/order", nil, "public.events:insert"))}, "BEGIN; INSERT INTO events (note) VALUES ('x'); ROLLBACK", true, true, "public.events:insert", ""},
-		{"insert through a partitioned parent uses its sequences", claims{scope: write, details: details(detail("cloudsql-main/order", nil, "public.plog:insert"))}, "BEGIN; INSERT INTO plog (at) VALUES ('2026-07-01'); ROLLBACK", true, true, "public.plog:insert", ""},
+		{"declared update succeeds", claims{details: run}, "UPDATE jobs SET state = 'failed'", true, true, "public.items:select,public.jobs:update", ""},
+		{"declared select succeeds", claims{details: run}, "SELECT count(*) FROM items", true, true, "", ""},
+		{"undeclared update is denied", claims{details: run}, "UPDATE items SET id = 2", true, false, "", ""},
+		{"update without select cannot read", claims{details: run}, "SELECT count(*) FROM jobs", true, false, "", ""},
+		{"update with WHERE needs select too", claims{details: run}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, false, "", ""},
+		{"update and select allow WHERE", claims{details: details(detail("cloudsql-main/order", nil, "public.jobs:update,select"))}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "", ""},
+		{"insert uses the owned identity and serial sequences", claims{details: details(detail("cloudsql-main/order", nil, "public.events:insert"))}, "BEGIN; INSERT INTO events (note) VALUES ('x'); ROLLBACK", true, true, "public.events:insert", ""},
+		{"insert through a partitioned parent uses its sequences", claims{details: details(detail("cloudsql-main/order", nil, "public.plog:insert"))}, "BEGIN; INSERT INTO plog (at) VALUES ('2026-07-01'); ROLLBACK", true, true, "public.plog:insert", ""},
 		{"a table with row-level security is refused", claims{details: details(detail("cloudsql-main/order", nil, "public.secured:select"))}, "", false, false, "", ""},
 		{"a view is not a table", claims{details: details(detail("cloudsql-main/order", nil, "public.items_view:select"))}, "", false, false, "", ""},
-		{"table outside the binding's groups is denied", claims{scope: write, details: details(detail("cloudsql-main/order", nil, "ops.jobs:update"))}, "", false, false, "", ""},
-		{"consent * read refuses a run insert", claims{scope: write, details: details(detail("*", []string{"read"}), detail("cloudsql-main/order", nil, "public.events:insert"))}, "", false, false, "", ""},
-		{"consent * read caps write", claims{scope: write, details: details(detail("*", []string{"read"}))}, "UPDATE items SET id = 2", true, false, "", ""},
-		{"consent write on the database writes", claims{scope: write, details: details(detail("*", []string{"read"}), detail("cloudsql-main/order", []string{"write"}))}, "UPDATE items SET id = 2", true, true, "", ""},
-		{"claim without the database is denied", claims{scope: write, details: details(detail("cloudsql-main/assignment", []string{"write"}))}, "", false, false, "", ""},
-		{"unknown field is denied", claims{scope: write, details: details(map[string]any{"type": "postgres", "locations": []string{audience}, "identifier": "*", "actions": []string{"read"}, "privileges": "all"})}, "", false, false, "", ""},
+		{"table outside the binding's groups is denied", claims{details: details(detail("cloudsql-main/order", nil, "ops.jobs:update"))}, "", false, false, "", ""},
+		{"consent * read refuses a run insert", claims{details: details(detail("*", []string{"read"}), detail("cloudsql-main/order", nil, "public.events:insert"))}, "", false, false, "", ""},
+		{"consent * read caps write", claims{details: details(detail("*", []string{"read"}))}, "UPDATE items SET id = 2", true, false, "", ""},
+		{"consent write on the database writes", claims{details: details(detail("*", []string{"read"}), detail("cloudsql-main/order", []string{"write"}))}, "UPDATE items SET id = 2", true, true, "", ""},
+		{"claim without the database is denied", claims{details: details(detail("cloudsql-main/assignment", []string{"write"}))}, "", false, false, "", ""},
+		{"unknown field is denied", claims{details: details(map[string]any{"type": "postgres", "locations": []string{audience}, "identifier": "*", "actions": []string{"read"}, "privileges": "all"})}, "", false, false, "", ""},
 		{"details for another audience are denied", claims{details: details(map[string]any{"type": "postgres", "locations": []string{"https://other"}, "identifier": "*", "actions": []string{"read"}})}, "", false, false, "", ""},
 		{"table group made for audit", claims{details: details(detail("cloudsql-main/order", nil, "public.audit:select"))}, "SELECT count(*) FROM audit", true, true, "", "SET ROLE order_service; CREATE TABLE audit (id int)"},
 		{"a renamed table keeps its group away from the new one", claims{details: details(detail("cloudsql-main/order", nil, "public.audit:select"))}, "SELECT count(*) FROM audit_old", true, false, "",
 			"SET ROLE order_service; ALTER TABLE audit RENAME TO audit_old; CREATE TABLE audit (id int)"},
-		{"a required-details client without the claim is refused", claims{client: "poseidon-run", scope: write}, "", false, false, "", ""},
+		{"a required-details client without the claim is refused", claims{client: "poseidon-run", scope: "postgres:write"}, "", false, false, "", ""},
 		{"a required-details client with the claim connects", claims{client: "poseidon-run", details: details(detail("*", []string{"read"}))}, "SELECT 1", true, true, "", ""},
 		{"table intent ends at the token's exp", claims{ttl: 2 * time.Second, details: details(detail("cloudsql-main/order", nil, "public.items:select"))}, "SELECT pg_sleep(4)", true, false, "", ""},
-		{"missing table fails the connection", claims{scope: write, details: details(detail("cloudsql-main/order", nil, "public.nope:select"))}, "", false, false, "", ""},
+		{"missing table fails the connection", claims{details: details(detail("cloudsql-main/order", nil, "public.nope:select"))}, "", false, false, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -681,7 +681,6 @@ func TestTables(t *testing.T) {
 	}{
 		{"reader lists every table", claims{}, mari, "cloudsql-main/order", 200, "public.events:0,public.items:1,public.jobs:500,public.plog:3,public.secured:0"},
 		{"no binding on the database", claims{}, mari, "cloudsql-main/assignment", 403, ""},
-		{"no postgres scope", claims{groups: adm, scope: "openid"}, admins, "cloudsql-main/order", 403, ""},
 		{"details without the database", claims{groups: adm, details: details(detail("cloudsql-main/assignment", []string{"read"}))}, admins, "cloudsql-main/order", 403, ""},
 		{"table rows list only those tables", claims{groups: adm, details: details(detail("cloudsql-main/order", nil, "public.jobs:select"))}, admins, "cloudsql-main/order", 200, "public.jobs:500"},
 		{"database not served", claims{groups: adm}, admins, "cloudsql-main/postgres", 404, ""},

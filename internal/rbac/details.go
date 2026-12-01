@@ -27,13 +27,12 @@ func verbLevel(verb string) Level {
 	return Write
 }
 
-// Effective narrows the bindings' level, capped by scope, by the token's authorization details. Nil
-// details mean the token has no claim and change nothing. The consent level comes from rows naming
-// instance/db, else from "*" rows; table rows for instance/db keep only verbs within it.
-func Effective(granted, scopeCap Level, details []token.Detail, instance, db string) (Access, error) {
-	level := min(granted, scopeCap)
+// Effective narrows the bindings' level by the token's authorization details; a token without the
+// claim gets read at most. Rows naming instance/db win over "*"; table rows keep verbs within that level.
+func Effective(granted Level, details []token.Detail, instance, db string) (Access, error) {
+	level := granted
 	if details == nil || level == None {
-		return Access{Level: level}, nil
+		return Access{Level: min(level, Read)}, nil
 	}
 	id := instance + "/" + db
 	exact, wildcard, hasExact, hasWildcard := None, None, false, false

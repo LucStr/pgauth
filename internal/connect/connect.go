@@ -24,6 +24,8 @@ type Options struct {
 	// Resource is sent as the RFC 8707 resource parameter and becomes the token's audience.
 	Resource string
 	Scope    string
+	// AuthorizationDetails is sent as the RFC 9396 authorization_details parameter when set.
+	AuthorizationDetails string
 	// Server is pgauth's host:port; ServerCA is a PEM file to trust instead of the system roots.
 	Server   string
 	ServerCA string

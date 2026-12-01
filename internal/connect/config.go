@@ -1,8 +1,11 @@
 package connect
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,14 +48,16 @@ type EnvConfig struct {
 
 // TokenConfig is either a browser login or a file; there is no way to run a command (ADR 0009).
 type TokenConfig struct {
-	Login      string `json:"login,omitempty"`
-	Issuer     string `json:"issuer,omitempty"`
-	ClientID   string `json:"clientId,omitempty"`
-	Resource   string `json:"resource,omitempty"`
-	Scope      string `json:"scope,omitempty"`
-	File       string `json:"file,omitempty"`
-	Field      string `json:"field,omitempty"`
-	StatusFile string `json:"statusFile,omitempty"`
+	Login    string `json:"login,omitempty"`
+	Issuer   string `json:"issuer,omitempty"`
+	ClientID string `json:"clientId,omitempty"`
+	Resource string `json:"resource,omitempty"`
+	Scope    string `json:"scope,omitempty"`
+	// AuthorizationDetails is the RFC 9396 JSON the login asks for; without it tokens get read at most.
+	AuthorizationDetails string `json:"authorizationDetails,omitempty"`
+	File                 string `json:"file,omitempty"`
+	Field                string `json:"field,omitempty"`
+	StatusFile           string `json:"statusFile,omitempty"`
 }
 
 // DefaultAPIPort is where serve's HTTPS endpoints listen unless an address says otherwise.
@@ -159,7 +164,13 @@ func (e *EnvConfig) APIURL() string {
 
 // KeychainKey names an environment's refresh token in the OS keychain.
 func KeychainKey(name string, t TokenConfig) string {
-	return "env/" + name + " " + t.Issuer + " " + t.ClientID
+	key := "env/" + name + " " + t.Issuer + " " + t.ClientID
+	if t.AuthorizationDetails != "" {
+		// A refresh token keeps the details of its grant, so new details need a new login.
+		sum := sha256.Sum256([]byte(t.AuthorizationDetails))
+		key += " " + hex.EncodeToString(sum[:4])
+	}
+	return key
 }
 
 // AddOptions are the flags of `pgauth env add`.
@@ -197,9 +208,13 @@ func AddEnv(f *File, name, apiURL string, d *api.Discovery, o AddOptions) error 
 			}
 		}
 	}
-	scope := d.Scopes.Read
+	scope, action := d.Scopes.Read, "read"
 	if o.Write {
-		scope = d.Scopes.Write
+		scope, action = d.Scopes.Write, "write"
+	}
+	details, err := consentDetails(d, action)
+	if err != nil {
+		return err
 	}
 	if f.Environments == nil {
 		f.Environments = map[string]*EnvConfig{}
@@ -210,7 +225,8 @@ func AddEnv(f *File, name, apiURL string, d *api.Discovery, o AddOptions) error 
 		ServerCA: o.CA,
 		Token: TokenConfig{
 			Login: "browser", Issuer: d.Issuer, ClientID: d.CLIClientID, Resource: d.Audience,
-			Scope: strings.TrimSpace("openid offline_access " + scope),
+			Scope:                strings.TrimSpace("openid offline_access " + scope),
+			AuthorizationDetails: details,
 		},
 	}
 	if ideListen != "" {
@@ -218,6 +234,16 @@ func AddEnv(f *File, name, apiURL string, d *api.Discovery, o AddOptions) error 
 		f.Listeners = append(f.Listeners, Listener{Listen: ideListen, Env: name})
 	}
 	return nil
+}
+
+// consentDetails is one consent row on every database the server serves, at action.
+func consentDetails(d *api.Discovery, action string) (string, error) {
+	typ := d.DetailsType
+	if typ == "" {
+		typ = "postgres"
+	}
+	b, err := json.Marshal([]map[string]any{{"type": typ, "locations": []string{d.Audience}, "identifier": "*", "actions": []string{action}}})
+	return string(b), err
 }
 
 // RemoveListeners drops the listeners bound to environment name.
@@ -253,8 +279,12 @@ func (f *File) BuildEnvs(o BuildOptions) ([]*Env, error) {
 		if t := ec.Token; t.File != "" {
 			up.tokens = &FileSource{Path: t.File, Field: t.Field, StatusFile: t.StatusFile}
 		} else {
+			if t.AuthorizationDetails == "" && o.Log != nil {
+				o.Log.Warn("this environment logs in without authorization details, so it reads at most; run pgauth env add again with --force (and --write for write)", "env", name)
+			}
 			c, err := New(Options{
-				Issuer: t.Issuer, ClientID: t.ClientID, Resource: t.Resource, Scope: t.Scope, Server: ec.Server, ServerCA: ca,
+				Issuer: t.Issuer, ClientID: t.ClientID, Resource: t.Resource, Scope: t.Scope, AuthorizationDetails: t.AuthorizationDetails,
+				Server: ec.Server, ServerCA: ca,
 				CallbackPort: o.CallbackPort, OpenBrowser: o.OpenBrowser, Store: o.Store, StoreKey: KeychainKey(name, t),
 			}, o.Log)
 			if err != nil {

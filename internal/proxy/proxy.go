@@ -346,7 +346,7 @@ func (s *Server) handle(raw net.Conn) {
 type attempt struct {
 	sub, user, clientID, instance, db, role string
 	groups, bindings                        []string
-	granted, level, scopeCap                string
+	granted, level                          string
 	tables                                  []string
 }
 
@@ -366,7 +366,6 @@ func (s *Server) connect(conn net.Conn, backend *pgproto3.Backend, startup *pgpr
 			attribute.StringSlice("pgauth.bindings", a.bindings),
 			attribute.String("pgauth.granted", a.granted),
 			attribute.String("pgauth.level", a.level),
-			attribute.String("pgauth.scope_cap", a.scopeCap),
 			attribute.StringSlice("pgauth.tables", a.tables),
 			attribute.String("pgauth.decision", decision),
 			attribute.String("pgauth.reason", reason),
@@ -377,7 +376,7 @@ func (s *Server) connect(conn net.Conn, backend *pgproto3.Backend, startup *pgpr
 		}
 		span.End()
 		s.log.InfoContext(ctx, "connect", "sub", a.sub, "user", a.user, "groups", a.groups, "client_id", a.clientID,
-			"instance", a.instance, "db", a.db, "bindings", a.bindings, "granted", a.granted, "level", a.level, "scope_cap", a.scopeCap,
+			"instance", a.instance, "db", a.db, "bindings", a.bindings, "granted", a.granted, "level", a.level,
 			"tables", a.tables, "decision", decision, "reason", reason, "role", a.role, "duration_ms", d.Milliseconds())
 	}
 
@@ -420,7 +419,7 @@ func (s *Server) connect(conn net.Conn, backend *pgproto3.Backend, startup *pgpr
 	a.sub, a.user, a.groups, a.clientID = claims.Subject, claims.Username, claims.Groups, claims.ClientID
 
 	in, d, reason := s.authorize(claims, a.instance, a.db)
-	a.bindings, a.granted, a.level, a.scopeCap = d.bindings, d.granted.String(), d.level.String(), d.scopeCap.String()
+	a.bindings, a.granted, a.level = d.bindings, d.granted.String(), d.level.String()
 	for _, t := range d.tables {
 		a.tables = append(a.tables, t.String())
 	}
@@ -488,16 +487,15 @@ func (s *Server) connect(conn net.Conn, backend *pgproto3.Backend, startup *pgpr
 
 type decision struct {
 	bindings []string
-	granted  rbac.Level // from the bindings, before the scope cap
-	level    rbac.Level // after the scope cap
-	scopeCap rbac.Level
+	granted  rbac.Level // from the bindings
+	level    rbac.Level // after the authorization details
 	// tables is nil for the whole database, else the only tables and verbs the connection gets.
 	tables     []rbac.TableGrant
 	groupRoles []string
 }
 
-// authorize decides the access on instance/db from the role bindings, capped by the token's scope
-// and narrowed by its authorization details, or returns a reason to deny.
+// authorize decides the access on instance/db from the role bindings narrowed by the token's
+// authorization details, or returns a reason to deny.
 func (s *Server) authorize(claims token.Claims, instName, db string) (*instance, decision, string) {
 	var d decision
 	in, ok := s.instances[instName]
@@ -516,15 +514,10 @@ func (s *Server) authorize(claims token.Claims, instName, db string) (*instance,
 	}
 	who := rbac.Who{User: claims.Username, Groups: claims.Groups, FoldUser: s.cfg.OIDC.FoldUsername()}
 	d.granted, d.bindings = policy.Access(who, instName, db)
-	d.scopeCap = rbac.ScopeCap(claims.Scopes, s.cfg.OIDC.Scopes.Read, s.cfg.OIDC.Scopes.Write)
-	d.level = min(d.granted, d.scopeCap)
-	switch {
-	case d.granted == rbac.None:
+	if d.granted == rbac.None {
 		return nil, d, denial(instName, db, claims.Username, s.cfg.AccessHelp)
-	case d.scopeCap == rbac.None:
-		return nil, d, fmt.Sprintf("token has neither the %s nor the %s scope", s.cfg.OIDC.Scopes.Read, s.cfg.OIDC.Scopes.Write)
 	}
-	access, err := rbac.Effective(d.granted, d.scopeCap, claims.Details, instName, db)
+	access, err := rbac.Effective(d.granted, claims.Details, instName, db)
 	if err != nil {
 		d.level = rbac.None
 		return nil, d, err.Error()
