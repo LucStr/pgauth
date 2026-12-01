@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.0
+
+- **Authorization details decide, not scope** ([ADR 0015](docs/adr/0015-authorization-details-decide-not-scope.md)). Access is the role bindings narrowed by the token's `authorization_details`; the `scope` claim is no longer read, and a token without `postgres:read`/`postgres:write` is no longer refused. A token without the claim gets read at most (before: up to its scope). The connect record and span drop `scope_cap`.
+- `pgauth env add` stores a `*` consent row (`authorizationDetails`, read or write with `--write`) and sends it as `authorization_details` at login; it still asks for the matching scope. Discovery adds `details_type`.
+
+Upgrading: write through a token without the claim stops. Re-run `pgauth env add <env> --force --write` (environments without `authorizationDetails` log a warning and read only); the new login prompts once because the stored refresh token is keyed by the rows. Once every connector is on v0.9.0, add `pgauth-cli` to `requireDetailsClients`.
+
 ## v0.8.0
 
 - **Readiness proves the temporary-role path.** An instance is ready only after a self-test: create a temporary role the way real ones are made, in every group the instance can hand out (`<db>_read` and `<db>_write` of every served database, plus `statsRole`), log in as it to every served database, drop it. It runs at startup and every `selfTestInterval` (10m). Once ready, an instance turns not ready only after 3 failed checks in a row and is ready again after one pass, logging each change once with the failed step and Postgres's error. Metrics `pgauth.selftest.ok`, `pgauth.selftest.time` and `pgauth.selftest.runs`. Before, readiness was the issuer login plus the startup sweep, so a failing `CREATE ROLE` stayed green.

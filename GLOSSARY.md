@@ -17,15 +17,15 @@ A `PgRoleBinding` that gives one `PgRole`'s database grants to users and groups 
 _Avoid_: assignment, membership
 
 **Database scope**:
-The OAuth scope `postgres:read` or `postgres:write` a token was issued with; pgauth caps the access from role bindings by it. Vessels hold `postgres:read`; `postgres:write` is only issued inside an approved write run.
+The OAuth scope `postgres:read` or `postgres:write` the connector asks the issuer for, so it issues a token for the Postgres audience. pgauth decides nothing from it; authorization details do.
 _Avoid_: agent ceiling, agent limit
 
 **Database token**:
-A short-lived token for the Postgres audience that proves who the holder is (user and groups) and carries a database scope; it lists no grants, though its authorization details may narrow them.
+A short-lived token for the Postgres audience that proves who the holder is (user and groups) and carries authorization details that narrow the role bindings; without them it reads at most.
 _Avoid_: JWT, access token, credential
 
 **Authorization details**:
-Rows in a database token that narrow access below the role bindings and the database scope, never above: consent rows per database, and table intent for one run.
+Rows in a database token that narrow access below the role bindings, never above: consent rows per database, and table intent for one run.
 _Avoid_: RAR, permissions claim, token grants
 
 **Consent row**:

@@ -86,14 +86,15 @@ type OIDC struct {
 	ClientIDClaim string `json:"clientIdClaim"`
 	// AllowedClients restricts the client a token was issued to; empty allows any.
 	AllowedClients []string `json:"allowedClients"`
-	// RequireDetailsClients lists clients whose tokens must carry authorization_details; others may omit it.
+	// RequireDetailsClients lists clients whose tokens must carry authorization_details; others' tokens
+	// without the claim get read at most.
 	RequireDetailsClients []string `json:"requireDetailsClients"`
 	// DetailsType is the authorization_details type (RFC 9396) pgauth enforces; a row of another type
 	// with an unknown or repeated key refuses the token, a well-formed one grants nothing here.
 	DetailsType string `json:"detailsType"`
 }
 
-// Scopes are the token scopes that cap access at read or allow write; a token with neither is refused.
+// Scopes are what the connector asks the issuer for to get a token for this audience; they decide no access.
 type Scopes struct {
 	Read  string `json:"read"`
 	Write string `json:"write"`

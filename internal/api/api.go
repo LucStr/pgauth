@@ -24,11 +24,13 @@ type Discovery struct {
 	Audience    string     `json:"audience"`
 	CLIClientID string     `json:"cli_client_id"`
 	Scopes      Scopes     `json:"scopes"`
+	DetailsType string     `json:"details_type"`
 	Instances   []Instance `json:"instances"`
 	// AccessHelp says where to ask for access; empty when the server sets none.
 	AccessHelp string `json:"access_help,omitempty"`
 }
 
+// Scopes are what the connector asks the issuer for, so it issues a token for this audience; they decide no access.
 type Scopes struct {
 	Read  string `json:"read"`
 	Write string `json:"write"`
@@ -39,7 +41,7 @@ type Instance struct {
 	Databases []string `json:"databases"`
 }
 
-// Access is one entry of GET /v1/access: a database the token reaches and its level after the scope cap.
+// Access is one entry of GET /v1/access: a database the token reaches and its level after the authorization details.
 type Access struct {
 	Instance string `json:"instance"`
 	Database string `json:"database"`
@@ -82,6 +84,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		Audience:    s.cfg.OIDC.Audience,
 		CLIClientID: s.cfg.Discovery.CLIClientID,
 		Scopes:      Scopes{Read: s.cfg.OIDC.Scopes.Read, Write: s.cfg.OIDC.Scopes.Write},
+		DetailsType: s.cfg.OIDC.DetailsType,
 		AccessHelp:  s.cfg.AccessHelp,
 	}
 	if d.Postgres == "" {
@@ -120,11 +123,10 @@ func (s *Server) holder(w http.ResponseWriter, r *http.Request) func(instance, d
 		writeError(w, http.StatusServiceUnavailable, "access rules are not loaded")
 		return nil
 	}
-	scopeCap := rbac.ScopeCap(claims.Scopes, s.cfg.OIDC.Scopes.Read, s.cfg.OIDC.Scopes.Write)
 	who := rbac.Who{User: claims.Username, Groups: claims.Groups, FoldUser: s.cfg.OIDC.FoldUsername()}
 	return func(instance, db string) (rbac.Access, error) {
 		granted, _ := policy.Access(who, instance, db)
-		return rbac.Effective(granted, scopeCap, claims.Details, instance, db)
+		return rbac.Effective(granted, claims.Details, instance, db)
 	}
 }
 

@@ -197,6 +197,13 @@ func TestAddEnv(t *testing.T) {
 				e.Token.Resource != "https://postgres.example.com" || e.Token.Scope != tt.wantScope || e.Token.Login != "browser" {
 				t.Fatalf("err %v, env %+v", err, e)
 			}
+			action := "read"
+			if tt.opts.Write {
+				action = "write"
+			}
+			if want := `[{"actions":["` + action + `"],"identifier":"*","locations":["https://postgres.example.com"],"type":"postgres"}]`; e.Token.AuthorizationDetails != want {
+				t.Fatalf("authorizationDetails = %s, want %s", e.Token.AuthorizationDetails, want)
+			}
 			if err := f.Validate(); err != nil {
 				t.Fatalf("written config does not validate: %v", err)
 			}

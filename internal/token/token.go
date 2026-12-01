@@ -24,7 +24,6 @@ type Claims struct {
 	Username string
 	// Groups carry the configured prefix.
 	Groups []string
-	Scopes []string
 	Expiry time.Time
 	// Details are the authorization_details rows of the configured type; nil when the token has no such claim.
 	Details []Detail
@@ -120,13 +119,6 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Claims, error) {
 	}
 	for _, g := range groups {
 		c.Groups = append(c.Groups, v.cfg.GroupsPrefix+g)
-	}
-	scope := all["scope"]
-	if scope == nil {
-		scope = all["scp"]
-	}
-	if c.Scopes, err = stringList(scope, true); err != nil {
-		return Claims{}, fmt.Errorf("%w: claim scope: %v", ErrDenied, err)
 	}
 	var payload json.RawMessage
 	if err := tok.Claims(&payload); err != nil {

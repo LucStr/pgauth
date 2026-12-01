@@ -29,8 +29,8 @@ psql "host=pgauth.example.com dbname=main/orders sslmode=verify-full" # password
 3. pgauth verifies the token against the issuer's JWKS: signature, `iss`, `aud`, `exp`, and the client
    allowlist.
 4. The token names a user (`email` by default) and groups (`groups`). The role bindings decide the
-   level on the requested database, the token's scope caps it (see [Access model](#access-model)),
-   the token's authorization details may narrow it further, and the level picks the group roles: read
+   level on the requested database, the token's authorization details narrow it (see
+   [Access model](#access-model)), and the level picks the group roles: read
    joins `<db>_read`, write joins `<db>_read` and `<db>_write` (`groupRoles`); table intent joins only
    the table groups instead. No access means no connection.
 5. pgauth creates or reuses the temporary role `pgauth_<sub8>_<hash6>`, where `hash6` covers the
@@ -83,15 +83,14 @@ spec:
   every database in `instances`. A `PgRole` may not reuse their names.
 - **Effective access** is the highest level over every binding that matches the user or one of their
   groups. Write implies read.
-- **Scope cap.** After the bindings, the token's scope caps the level: `postgres:read` caps at read,
-  `postgres:write` allows write, a token with neither is refused (`oidc.scopes` renames them). This is
-  how a token issued to an agent stays read-only although its owner may write.
+- **Scopes decide nothing** ([ADR 0015](docs/adr/0015-authorization-details-decide-not-scope.md)).
+  `oidc.scopes` only tells the connector what to ask the issuer for so it issues a token for this
+  audience; pgauth ignores a token's `scope`.
 - **Authorization details** ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396), [ADR 0013](docs/adr/0013-authorization-details-narrow-to-tables.md)).
   A token with an `authorization_details` claim is narrowed by its rows of type `oidc.detailsType`
-  (default `postgres`); a token without the claim is unaffected, unless its client is listed in
-  `oidc.requireDetailsClients`: such a token without the claim is refused, so an agent client can
-  never fall back to its owner's full bindings (Rapidata lists `poseidon-session` and `poseidon-run`;
-  `pgauth-cli` stays claim-free). A connection with table intent lives at most until the token's
+  (default `postgres`); a token without the claim gets read at most, and one from a client listed in
+  `oidc.requireDetailsClients` is refused, so an agent client can never fall back to its owner's
+  bindings. The connector asks for a `*` consent row (read, or write with `--write`). A connection with table intent lives at most until the token's
   `exp`, not `maxConnectionAge`.
 
   ```json
@@ -103,7 +102,7 @@ spec:
 
   `locations` must be exactly the audience; `identifier` is `*` or `<instance>/<db>`, and rows for the
   database win over `*`. `actions` (read, write) cap the level; `tables` (`<schema>.<table>`, verbs
-  select, insert, update, delete) limit that database to those tables. Verbs above the bindings, scope
+  select, insert, update, delete) limit that database to those tables. Verbs above the bindings
   or consent level of that database (its own row, else `*`) are dropped, and a database left with
   nothing is refused, as is a token whose claim has an unknown field or a malformed row. The verb is
   granted literally: `UPDATE … WHERE` also needs `select`; `insert` also gets `USAGE` on the table's
@@ -248,15 +247,15 @@ values; `require` encrypts without verifying the server certificate, `verify-ca`
   like any dead owner's role.
 - **HTTPS API** (`http.listen`, same certificate as Postgres; [ADR 0011](docs/adr/0011-serve-publishes-discovery-and-access.md)):
   - `GET /.well-known/pgauth` → `{postgres, issuer, audience, cli_client_id, scopes: {read, write},
-    instances: [{name, databases}]}`, public, so a connector can set itself up from a host name.
+    details_type, instances: [{name, databases}]}`, public, so a connector can set itself up from a host name.
   - `GET /v1/access` with `Authorization: Bearer <token>` → `[{instance, database, level}]`: every
-    database the token reaches, after the bindings, the scope cap and its authorization details.
+    database the token reaches, after the bindings and its authorization details.
   - `GET /v1/tables?db=<instance>/<db>` with a bearer token → `[{schema, table, estimatedRows}]` from
     `pg_class.reltuples` (partitions summed; never-analyzed tables use the live-tuple count), only
     tables `<db>_read` can select, and only the declared ones when the token has table intent; 403 when the token cannot read the database.
 - **Audit:** every connection attempt writes one JSON log line and one OpenTelemetry span
   `pgauth.connect` with `sub`, `user`, `groups`, `client_id`, `instance`, `db`, `bindings`, `granted`
-  (level from the bindings), `level` (after the cap and authorization details), `scope_cap`, `tables` (`schema.table:verb` when
+  (level from the bindings), `level` (after the authorization details), `tables` (`schema.table:verb` when
   the token has table intent), `decision`, `reason`, `role` and duration. Query text is never recorded.
 - **Telemetry:** when the standard `OTEL_EXPORTER_OTLP_*` variables are set, spans, metrics and logs
   go out over OTLP with `service.name=pgauth`; `OTEL_LOGS_EXPORTER=none` (or `_TRACES_` / `_METRICS_`)
@@ -308,7 +307,7 @@ without it`, and `<env>/<instance>/<db>` never needs the API.
 
 1. `pgauth env add prod pgauth.example.com` reads the server's discovery
    (`https://<host>:8443/.well-known/pgauth`), pins its issuer and CLI client in `connect.yaml`, logs
-   you in through the browser and lists what you can reach. `--write` asks for the write scope,
+   you in through the browser and lists what you can reach. `--write` asks for write consent (and the write scope the issuer needs for it),
    `--ca file` trusts a private CA, `--ide-port` adds an IDE port (below), `--no-login` skips the login. Adding an environment again with a
    different issuer is refused without `--force`.
 2. `pgauth connect`, or `pgauth service install` to run it at login (launchd on macOS, a systemd user
