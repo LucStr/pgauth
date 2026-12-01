@@ -17,10 +17,10 @@ func TestEffective(t *testing.T) {
 	}
 	rule := func(name string, verbs ...string) token.TableRule { return token.TableRule{Name: name, Verbs: verbs} }
 	tests := []struct {
-		name         string
+		name    string
 		granted Level
-		details      []token.Detail
-		want         string // "level" or "level tables", or "deny"
+		details []token.Detail
+		want    string // "level" or "level tables", or "deny"
 	}{
 		{"no claim caps write bindings at read", Write, nil, "read"},
 		{"no claim keeps read bindings", Read, nil, "read"},
