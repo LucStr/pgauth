@@ -255,6 +255,20 @@ func (r *Router) resolveIn(ctx context.Context, e *Env, parts []string, database
 	}
 }
 
+// LogInMissing gets a token for every browser environment now, refreshing a stored login or
+// running the browser login, so a host whose keychain keeps nothing still connects.
+func (r *Router) LogInMissing(ctx context.Context) {
+	for _, name := range r.Names() {
+		c, ok := r.envs[name].Tokens().(*Connector)
+		if !ok {
+			continue
+		}
+		if _, err := c.Token(ctx); err != nil {
+			r.log.Warn("could not log in; connections will try again", "env", name, "error", err)
+		}
+	}
+}
+
 // Serve accepts local connections on ln until ctx ends; with env set, names resolve inside it.
 func (r *Router) Serve(ctx context.Context, ln net.Listener, env string) error {
 	f := &forwarder{log: r.log, route: func(ctx context.Context, database string) (target, error) {

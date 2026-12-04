@@ -66,8 +66,14 @@ type Connector struct {
 	disc      *discovery
 	access    string
 	accessExp time.Time
-	refreshed string
+	// refreshed is the latest refresh token; when Store cannot keep it, it is the only copy.
+	refreshed   string
+	unstored    bool
+	storeWarned bool
 }
+
+// ErrNoKeychain is why Login fails on a host whose keychain cannot keep the refresh token.
+var ErrNoKeychain = errors.New("no unlocked keychain: this login can't be kept; run `pgauth connect`, it logs in itself and keeps the token in memory")
 
 // accessMargin is how long a cached access token must still be valid; pgauth checks it only at connect.
 const accessMargin = 30 * time.Second
@@ -99,16 +105,24 @@ func (c *Connector) storeKey() string {
 	return c.opts.Issuer + " " + c.opts.ClientID + " " + c.opts.Resource
 }
 
-// Login runs the browser login now, ignoring any stored refresh token, and keeps its tokens.
+// Login runs the browser login now, ignoring any stored refresh token, and stores its refresh
+// token; it fails with ErrNoKeychain when the store cannot keep it, since the login would be lost.
 func (c *Connector) Login(ctx context.Context) error {
 	c.mu.Lock()
-	c.access, c.refreshed = "", ""
+	c.access, c.refreshed, c.storeWarned = "", "", true
 	c.mu.Unlock()
 	if err := c.opts.Store.Delete(c.storeKey()); err != nil {
 		c.log.Warn("could not clear the stored refresh token", "error", err)
 	}
-	_, err := c.Token(ctx)
-	return err
+	if _, err := c.Token(ctx); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.unstored {
+		return ErrNoKeychain
+	}
+	return nil
 }
 
 // Token returns a database token valid for at least accessMargin, refreshing or logging in as needed.
@@ -146,8 +160,11 @@ func (c *Connector) Token(ctx context.Context) (string, error) {
 	c.accessExp = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second)
 	if tok.RefreshToken != "" {
 		c.refreshed = tok.RefreshToken
-		if err := c.opts.Store.Set(c.storeKey(), tok.RefreshToken); err != nil {
-			c.log.Warn("could not save the refresh token; you will log in again next run", "error", err)
+		err := c.opts.Store.Set(c.storeKey(), tok.RefreshToken)
+		c.unstored = err != nil
+		if err != nil && !c.storeWarned {
+			c.storeWarned = true
+			c.log.Warn("no unlocked keychain; token kept in memory only, you will log in again when pgauth connect restarts", "error", err)
 		}
 	}
 	return c.access, nil

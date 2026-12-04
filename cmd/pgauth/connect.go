@@ -134,6 +134,7 @@ func connectCmd(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	router.LogInMissing(ctx)
 	errs := make(chan error, len(lns))
 	for i, ln := range lns {
 		go func() { errs <- router.Serve(ctx, ln, listeners[i].Env) }()

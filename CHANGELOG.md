@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.9.1
+
+- Fix: on a host without an unlocked keychain (a headless Linux VM without Secret Service), `pgauth env login` printed a successful login but lost the refresh token. It now exits non-zero with "no unlocked keychain: this login can't be kept; run `pgauth connect`, it logs in itself and keeps the token in memory" (also after `pgauth env add`). `pgauth connect` logs in at startup for every browser environment without a usable refresh token, keychain or not, keeps the token in memory (never on disk) and warns once that you will log in again when it restarts.
+
 ## v0.9.0
 
 - **Authorization details decide, not scope** ([ADR 0015](docs/adr/0015-authorization-details-decide-not-scope.md)). Access is the role bindings narrowed by the token's `authorization_details`; the `scope` claim is no longer read, and a token without `postgres:read`/`postgres:write` is no longer refused. A token without the claim gets read at most (before: up to its scope). The connect record and span drop `scope_cap`.
