@@ -255,16 +255,19 @@ func (r *Router) resolveIn(ctx context.Context, e *Env, parts []string, database
 	}
 }
 
-// LogInMissing gets a token for every browser environment now, refreshing a stored login or
-// running the browser login, so a host whose keychain keeps nothing still connects.
+// LogInMissing gets a token for every browser environment, refreshing a stored login or running
+// the browser login, so a host whose keychain keeps nothing still connects. Run it beside serving.
 func (r *Router) LogInMissing(ctx context.Context) {
 	for _, name := range r.Names() {
+		if ctx.Err() != nil {
+			return
+		}
 		c, ok := r.envs[name].Tokens().(*Connector)
 		if !ok {
 			continue
 		}
-		if _, err := c.Token(ctx); err != nil {
-			r.log.Warn("could not log in; connections will try again", "env", name, "error", err)
+		if _, err := c.Token(ctx); err != nil && ctx.Err() == nil {
+			r.log.Warn(fmt.Sprintf("could not log in to %s: %v; restart pgauth connect to try again (with a keychain, pgauth env login %s also works)", name, err, name), "env", name)
 		}
 	}
 }

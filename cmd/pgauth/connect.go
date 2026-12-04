@@ -100,7 +100,7 @@ func connectCmd(args []string) error {
 	if err := f.Validate(); err != nil {
 		return err
 	}
-	envs, err := f.BuildEnvs(connect.BuildOptions{Store: connect.Keychain{}, OpenBrowser: openBrowser, CallbackPort: port, Log: log, CacheDir: cacheDir(cfgPath)})
+	envs, err := f.BuildEnvs(connect.BuildOptions{Store: connect.Keychain{}, OpenBrowser: openBrowser, CallbackPort: port, Log: log, CacheDir: cacheDir(cfgPath), Resident: true})
 	if err != nil {
 		return err
 	}
@@ -134,11 +134,11 @@ func connectCmd(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	router.LogInMissing(ctx)
 	errs := make(chan error, len(lns))
 	for i, ln := range lns {
 		go func() { errs <- router.Serve(ctx, ln, listeners[i].Env) }()
 	}
+	go router.LogInMissing(ctx)
 	err = <-errs
 	stop()
 	for range len(lns) - 1 {

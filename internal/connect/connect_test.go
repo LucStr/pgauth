@@ -317,10 +317,11 @@ func (k lockedKeychain) Set(string, string) error {
 	k.sets.Add(1)
 	return errors.New("failed to unlock correct collection '/org/freedesktop/secrets/collection/login'")
 }
-func (lockedKeychain) Delete(string) error { return nil }
+func (lockedKeychain) Delete(string) error { return errors.New("keychain locked") }
 
 // TestNoKeychain: with a keychain that keeps nothing, login and connect each log in once and warn
-// once that the token lives in memory only; connect then refreshes from memory, writing nothing under HOME.
+// exactly once that the token lives in memory only; connect then refreshes from memory, writing
+// nothing under HOME.
 func TestNoKeychain(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -375,7 +376,7 @@ func TestNoKeychain(t *testing.T) {
 			var logged strings.Builder
 			log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
 			c, err := New(Options{Issuer: issuer.URL, ClientID: "cli", Server: "pgauth.example.com:5432", Store: lockedKeychain{&sets}, StoreKey: "prod",
-				OpenBrowser: browser}, log)
+				Env: "prod", Resident: !tt.login, OpenBrowser: browser}, log)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -396,8 +397,8 @@ func TestNoKeychain(t *testing.T) {
 			if logins.Load() != 1 || refreshes.Load() != tt.refreshes || sets.Load() == 0 {
 				t.Fatalf("logins %d, refreshes %d, keychain sets %d; want 1, %d, >0", logins.Load(), refreshes.Load(), sets.Load(), tt.refreshes)
 			}
-			if n := strings.Count(logged.String(), "no unlocked keychain"); n != 1 || !strings.Contains(logged.String(), tt.warning) {
-				t.Fatalf("%d keychain warnings, want 1 saying %q:\n%s", n, tt.warning, logged.String())
+			if n := strings.Count(logged.String(), "level=WARN"); n != 1 || !strings.Contains(logged.String(), tt.warning) || !strings.Contains(logged.String(), "env=prod") {
+				t.Fatalf("%d warnings, want 1 for env prod saying %q:\n%s", n, tt.warning, logged.String())
 			}
 			if entries, _ := os.ReadDir(home); len(entries) != 0 {
 				t.Fatalf("files written under HOME: %v", entries)

@@ -36,6 +36,10 @@ type Options struct {
 	Store       TokenStore
 	// StoreKey names the refresh token in Store; default: issuer, client and resource.
 	StoreKey string
+	// Env names the environment in log lines.
+	Env string
+	// Resident is set for pgauth connect, which keeps a token kept only in memory until it exits.
+	Resident bool
 }
 
 // TokenStore keeps the refresh token between runs.
@@ -102,22 +106,19 @@ func (c *Connector) storeKey() string {
 	return c.opts.Issuer + " " + c.opts.ClientID + " " + c.opts.Resource
 }
 
-// Login runs the browser login now, ignoring any stored refresh token, and stores its refresh
-// token; when the store cannot keep it, it warns that the login ends with this command.
+// Login runs the browser login now, ignoring any stored refresh token, and keeps its tokens.
 func (c *Connector) Login(ctx context.Context) error {
 	c.mu.Lock()
-	c.access, c.refreshed, c.storeWarned = "", "", true
+	c.access, c.refreshed = "", ""
 	c.mu.Unlock()
-	if err := c.opts.Store.Delete(c.storeKey()); err != nil {
-		c.log.Warn("could not clear the stored refresh token", "error", err)
-	}
+	cleared := c.opts.Store.Delete(c.storeKey())
 	if _, err := c.Token(ctx); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.unstored {
-		c.log.Warn("no unlocked keychain; token kept in memory only and lost when this command exits; `pgauth connect` logs in itself")
+	if cleared != nil && !c.unstored {
+		c.log.Warn("could not clear the stored refresh token", "env", c.opts.Env, "error", cleared)
 	}
 	return nil
 }
@@ -161,7 +162,11 @@ func (c *Connector) Token(ctx context.Context) (string, error) {
 		c.unstored = err != nil
 		if err != nil && !c.storeWarned {
 			c.storeWarned = true
-			c.log.Warn("no unlocked keychain; token kept in memory only, you will log in again when pgauth connect restarts", "error", err)
+			msg := "no unlocked keychain; token kept in memory only and lost when this command exits; `pgauth connect` logs in itself"
+			if c.opts.Resident {
+				msg = "no unlocked keychain; token kept in memory only, you will log in again when pgauth connect restarts"
+			}
+			c.log.Warn(msg, "env", c.opts.Env, "error", err)
 		}
 	}
 	return c.access, nil
