@@ -574,7 +574,6 @@ func TestAuthorizationDetails(t *testing.T) {
 	addr, store, audit, _ := startServer(t, func(cfg *config.Config) {
 		cfg.OIDC.AllowedClients = append(cfg.OIDC.AllowedClients, "poseidon-run")
 		cfg.OIDC.RequireDetailsClients = []string{"poseidon-run"}
-		cfg.OIDC.ClientCeilings = map[string]json.RawMessage{"poseidon-run": json.RawMessage(`[{"identifier":"*","actions":["read"]}]`)}
 	})
 	if err := store.Update([]rbac.File{{Name: "row.yaml", Data: []byte(adminBinding)}}); err != nil {
 		t.Fatal(err)
@@ -620,7 +619,6 @@ func TestAuthorizationDetails(t *testing.T) {
 			"UPDATE items SET id = 2", true, false, "", ""},
 		{"table rows alone reach only those tables", claims{details: details(detail("cloudsql-main/order/public/items", "read"))}, "SELECT count(*) FROM jobs", true, false, "public.items:select", ""},
 		{"an excluded table leaves no database grant", claims{details: details(detail("cloudsql-main/order/*", "read"), detail("cloudsql-main/order/public/items"))}, "", false, false, "", ""},
-		{"the client ceiling caps write consent", claims{client: "poseidon-run", details: writeConsent()}, "UPDATE items SET id = 2", true, false, "", ""},
 		{"missing table fails the connection", claims{details: details(detail("cloudsql-main/order/public/nope", "read"))}, "", false, false, "", ""},
 	}
 	for _, tt := range tests {

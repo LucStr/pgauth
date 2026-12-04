@@ -4,20 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/LucStr/pgauth/internal/config"
-	"github.com/LucStr/pgauth/internal/token"
 	"github.com/LucStr/pgauth/pkg/rar"
 )
-
-// Levels are the rows intersected for a holder: the bindings, the client's ceiling if it has one,
-// and the token's authorization details.
-func Levels(cfg config.OIDC, bindings []rar.Row, claims token.Claims) [][]rar.Row {
-	levels := [][]rar.Row{bindings}
-	if ceiling, ok := cfg.Ceiling(claims.ClientID); ok {
-		levels = append(levels, ceiling)
-	}
-	return append(levels, claims.Details)
-}
 
 // Access is what one connection gets on a database: Level through the database's group roles, plus
 // Tables through table groups.
@@ -43,8 +31,8 @@ type TableGrant struct{ Schema, Table, Verb string }
 
 func (t TableGrant) String() string { return t.Schema + "." + t.Table + ":" + t.Verb }
 
-// Effective intersects the levels (bindings, then the client's ceiling and the token's authorization
-// details) on instance/db and maps the result to group roles and table grants.
+// Effective intersects the levels (the bindings, then the token's authorization details) on
+// instance/db and maps the result to group roles and table grants.
 func Effective(levels [][]rar.Row, instance, db string) (Access, error) {
 	id := instance + "/" + db
 	var out Access
@@ -62,7 +50,7 @@ func Effective(levels [][]rar.Row, instance, db string) (Access, error) {
 		}
 	}
 	if out.Level == None && len(out.Tables) == 0 {
-		return Access{}, fmt.Errorf("nothing on %s is left once the client ceiling and the token's authorization details apply", id)
+		return Access{}, fmt.Errorf("the token's authorization details leave nothing on %s", id)
 	}
 	return out, nil
 }

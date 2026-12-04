@@ -495,8 +495,8 @@ type decision struct {
 	groupRoles []string
 }
 
-// authorize decides the access on instance/db from the role bindings narrowed by the client's
-// ceiling and the token's authorization details, or returns a reason to deny.
+// authorize decides the access on instance/db from the role bindings narrowed by the token's
+// authorization details, or returns a reason to deny.
 func (s *Server) authorize(claims token.Claims, instName, db string) (*instance, decision, string) {
 	var d decision
 	in, ok := s.instances[instName]
@@ -522,7 +522,7 @@ func (s *Server) authorize(claims token.Claims, instName, db string) (*instance,
 	if d.granted == rbac.None {
 		return nil, d, denial(instName, db, claims.Username, s.cfg.AccessHelp)
 	}
-	access, err := rbac.Effective(rbac.Levels(s.cfg.OIDC, bindings, claims), instName, db)
+	access, err := rbac.Effective([][]rar.Row{bindings, claims.Details}, instName, db)
 	if err != nil {
 		return nil, d, err.Error()
 	}

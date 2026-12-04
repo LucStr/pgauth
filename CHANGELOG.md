@@ -4,10 +4,9 @@
 
 Breaking: one row shape on every level, no old shapes accepted.
 
-- **RAR rows decide access across levels** ([ADR 0016](docs/adr/0016-rar-rows-decide-database-access.md)). Bindings, a client ceiling and the token's `authorization_details` are all rows `{identifier, actions}`, intersected table by table. Identifiers are `*`, `<instance>/<db>/*` or `<instance>/<db>/<schema>/<table>`; actions are `read`, `append`, `modify`, `remove` (`write` = all four; `modify`/`remove` imply `read`). A database row can sit next to table rows: `{order/*: read, order/public/jobs: modify}` joins `<db>_read` plus a table group. A database grant drops to what every table named below it keeps (group roles cannot leave a table out).
+- **RAR rows decide access across levels** ([ADR 0016](docs/adr/0016-rar-rows-decide-database-access.md)). Bindings and the token's `authorization_details` are both rows `{identifier, actions}`, intersected table by table. Identifiers are `*`, `<instance>/<db>/*` or `<instance>/<db>/<schema>/<table>`; actions are `read`, `append`, `modify`, `remove` (`write` = all four; `modify`/`remove` imply `read`). A database row can sit next to table rows: `{order/*: read, order/public/jobs: modify}` joins `<db>_read` plus a table group. A database grant drops to what every table named below it keeps (group roles cannot leave a table out).
 - New importable package `github.com/LucStr/pgauth/pkg/rar` (Parse, Resolve, Union, Covers, Compile) with golden vectors in `pkg/rar/testdata/vectors.json`, shared with chauth and the issuer.
 - `PgRole` is `spec.rows: [{identifier, actions}]`; `spec.grants` (`level: read|write`) is gone.
-- `oidc.clientCeilings: {<client_id>: [{identifier, actions}]}` caps a client's tokens as one more level.
 - Token rows: `<instance>/<db>` identifiers and `tables`/`verbs` are refused, as are repeated or mixed-case actions, duplicate identifiers and more than 64 rows. Instance and database names must match the row grammar (`[A-Za-z0-9_$-]+`, `.` also in instance names).
 - `oidc.scopes` and discovery's `scopes` are gone. `pgauth env add` asks for `openid offline_access groups email` plus the rows.
 

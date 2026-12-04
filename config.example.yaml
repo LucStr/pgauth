@@ -22,10 +22,6 @@ oidc:
   requireDetailsClients: []           # clients whose tokens must carry authorization_details (e.g. agent clients)
   detailsType: postgres              # default; authorization_details rows of this type narrow access
   allowedClients: []                 # empty allows any client
-  clientCeilings:                    # rows a client's tokens never reach past; unlisted clients have none
-    poseidon-run:
-      - {identifier: "*", actions: [read]}
-      - {identifier: main/orders/*, actions: [write]}
 
 rbac:
   dir: /etc/pgauth/rbac              # PgRole / PgRoleBinding YAML, reread on change

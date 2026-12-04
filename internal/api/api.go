@@ -15,6 +15,7 @@ import (
 	"github.com/LucStr/pgauth/internal/config"
 	"github.com/LucStr/pgauth/internal/rbac"
 	"github.com/LucStr/pgauth/internal/token"
+	"github.com/LucStr/pgauth/pkg/rar"
 )
 
 // Discovery is the body of GET /.well-known/pgauth.
@@ -118,7 +119,7 @@ func (s *Server) holder(w http.ResponseWriter, r *http.Request) func(instance, d
 	who := rbac.Who{User: claims.Username, Groups: claims.Groups, FoldUser: s.cfg.OIDC.FoldUsername()}
 	return func(instance, db string) (rbac.Access, error) {
 		bindings, _ := policy.Rows(who, instance, db)
-		return rbac.Effective(rbac.Levels(s.cfg.OIDC, bindings, claims), instance, db)
+		return rbac.Effective([][]rar.Row{bindings, claims.Details}, instance, db)
 	}
 }
 

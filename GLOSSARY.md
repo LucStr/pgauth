@@ -29,12 +29,8 @@ One `{identifier, actions}` entry: actions (read, append, modify, remove) on `*`
 _Avoid_: rule, permission, grant
 
 **Level**:
-One set of rows access is intersected over: the bindings, the client ceiling, the owner's consent, a run's narrowing.
+One set of rows access is intersected over. pgauth intersects the bindings with the token; the issuer narrows the token by client, consent and run first.
 _Avoid_: layer, tier
-
-**Client ceiling**:
-The rows `oidc.clientCeilings` sets for one OAuth client; its tokens never reach past them.
-_Avoid_: max level, client scope
 
 **Consent row**:
 A row a person chose for their agents, typically read or write on `*` or on one database.

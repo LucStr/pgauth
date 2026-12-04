@@ -83,8 +83,8 @@ spec:
   (read on every configured database), and `<instance>.<db>.read` / `<instance>.<db>.write` for
   every database in `instances`. A `PgRole` may not reuse their names.
 - **Effective access** ([ADR 0016](docs/adr/0016-rar-rows-decide-database-access.md)) intersects, table
-  by table, the bindings (every matching binding added up), the client's ceiling
-  (`oidc.clientCeilings: {<client_id>: [rows]}`, if listed) and the token's authorization details.
+  by table, the bindings (every matching binding added up) and the token's authorization details.
+  The issuer narrows the token (consent, client, run) before pgauth sees it.
 - **Scopes decide nothing** ([ADR 0015](docs/adr/0015-authorization-details-decide-not-scope.md)); pgauth ignores a token's `scope`.
 - **Authorization details** ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)). Rows of type
   `oidc.detailsType` (default `postgres`) in the token's `authorization_details`. A token without the
