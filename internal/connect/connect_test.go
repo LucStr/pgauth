@@ -319,8 +319,8 @@ func (k lockedKeychain) Set(string, string) error {
 }
 func (lockedKeychain) Delete(string) error { return nil }
 
-// TestNoKeychain: with a keychain that keeps nothing, login fails instead of looking successful,
-// and connect logs in once at startup, then refreshes from memory, writing nothing under HOME.
+// TestNoKeychain: with a keychain that keeps nothing, login and connect each log in once and warn
+// once that the token lives in memory only; connect then refreshes from memory, writing nothing under HOME.
 func TestNoKeychain(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -357,24 +357,25 @@ func TestNoKeychain(t *testing.T) {
 		}()
 		return nil
 	}
-	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tests := []struct {
 		name        string
 		login       bool // pgauth env login instead of pgauth connect
 		connections int
-		wantErr     error
 		refreshes   int32
+		warning     string
 	}{
-		{"login fails without a keychain", true, 0, ErrNoKeychain, 0},
-		{"connect logs in once and serves from memory", false, 3, nil, 3},
+		{"login succeeds and warns", true, 0, 0, "lost when this command exits"},
+		{"connect logs in once and serves from memory", false, 3, 3, "you will log in again when pgauth connect restarts"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logins.Store(0)
 			refreshes.Store(0)
 			var sets atomic.Int32
+			var logged strings.Builder
+			log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
 			c, err := New(Options{Issuer: issuer.URL, ClientID: "cli", Server: "pgauth.example.com:5432", Store: lockedKeychain{&sets}, StoreKey: "prod",
-				OpenBrowser: browser}, quiet)
+				OpenBrowser: browser}, log)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -382,10 +383,10 @@ func TestNoKeychain(t *testing.T) {
 			if tt.login {
 				err = c.Login(ctx)
 			} else {
-				NewRouter([]*Env{{Name: "prod", up: &upstream{tokens: c}}}, quiet).LogInMissing(ctx)
+				NewRouter([]*Env{{Name: "prod", up: &upstream{tokens: c}}}, log).LogInMissing(ctx)
 			}
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("login error = %v, want %v", err, tt.wantErr)
+			if err != nil {
+				t.Fatalf("login: %v", err)
 			}
 			for range tt.connections {
 				if tok, err := c.Token(ctx); err != nil || tok == "" {
@@ -394,6 +395,9 @@ func TestNoKeychain(t *testing.T) {
 			}
 			if logins.Load() != 1 || refreshes.Load() != tt.refreshes || sets.Load() == 0 {
 				t.Fatalf("logins %d, refreshes %d, keychain sets %d; want 1, %d, >0", logins.Load(), refreshes.Load(), sets.Load(), tt.refreshes)
+			}
+			if n := strings.Count(logged.String(), "no unlocked keychain"); n != 1 || !strings.Contains(logged.String(), tt.warning) {
+				t.Fatalf("%d keychain warnings, want 1 saying %q:\n%s", n, tt.warning, logged.String())
 			}
 			if entries, _ := os.ReadDir(home); len(entries) != 0 {
 				t.Fatalf("files written under HOME: %v", entries)

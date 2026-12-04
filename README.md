@@ -324,7 +324,7 @@ keychain entry) manage environments. `connect.yaml` is `--config`, else `$PGAUTH
 `http://127.0.0.1:8250/callback`, `callbackPort: 0` for any free port; refresh token in the OS keychain,
 one per environment, never on disk; `pgauth connect` logs in at startup for every environment without
 a usable refresh token, and without an unlocked keychain keeps it in memory until it exits, while
-`pgauth env login` there fails instead of losing the login) or from a file that something else keeps fresh (`token: {file, field,
+`pgauth env login` there warns that its login ends when it exits) or from a file that something else keeps fresh (`token: {file, field,
 statusFile}`, re-read on every connection). The connector never runs a command
 ([ADR 0009](docs/adr/0009-tokens-from-login-or-file.md)). A missing, unreadable or expired token file
 fails only that connection, with `FATAL 28000` carrying the status file's text (or the path); the next

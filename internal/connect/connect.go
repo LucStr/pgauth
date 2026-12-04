@@ -72,9 +72,6 @@ type Connector struct {
 	storeWarned bool
 }
 
-// ErrNoKeychain is why Login fails on a host whose keychain cannot keep the refresh token.
-var ErrNoKeychain = errors.New("no unlocked keychain: this login can't be kept; run `pgauth connect`, it logs in itself and keeps the token in memory")
-
 // accessMargin is how long a cached access token must still be valid; pgauth checks it only at connect.
 const accessMargin = 30 * time.Second
 
@@ -106,7 +103,7 @@ func (c *Connector) storeKey() string {
 }
 
 // Login runs the browser login now, ignoring any stored refresh token, and stores its refresh
-// token; it fails with ErrNoKeychain when the store cannot keep it, since the login would be lost.
+// token; when the store cannot keep it, it warns that the login ends with this command.
 func (c *Connector) Login(ctx context.Context) error {
 	c.mu.Lock()
 	c.access, c.refreshed, c.storeWarned = "", "", true
@@ -120,7 +117,7 @@ func (c *Connector) Login(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.unstored {
-		return ErrNoKeychain
+		c.log.Warn("no unlocked keychain; token kept in memory only and lost when this command exits; `pgauth connect` logs in itself")
 	}
 	return nil
 }

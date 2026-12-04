@@ -2,7 +2,7 @@
 
 ## v0.9.1
 
-- Fix: on a host without an unlocked keychain (a headless Linux VM without Secret Service), `pgauth env login` printed a successful login but lost the refresh token. It now exits non-zero with "no unlocked keychain: this login can't be kept; run `pgauth connect`, it logs in itself and keeps the token in memory" (also after `pgauth env add`). `pgauth connect` logs in at startup for every browser environment without a usable refresh token, keychain or not, keeps the token in memory (never on disk) and warns once that you will log in again when it restarts.
+- Fix: on a host without an unlocked keychain (a headless Linux VM without Secret Service), `pgauth env login` lost the refresh token and `pgauth connect` was not logged in. `pgauth connect` now logs in at startup for every browser environment without a usable refresh token, keychain or not, keeps the token in memory (never on disk) and warns once that you will log in again when it restarts. `pgauth env login` there still logs in and prints the access table, and warns once that the token is lost when it exits and `pgauth connect` logs in itself.
 
 ## v0.9.0
 
