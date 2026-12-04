@@ -2,14 +2,16 @@
 
 ## v0.10.0
 
-- **RAR rows decide access across levels** ([ADR 0016](docs/adr/0016-rar-rows-decide-database-access.md)). Bindings, a client ceiling and the token's `authorization_details` are all rows `{identifier, actions}`, intersected table by table. Identifiers are `*`, `<instance>/<db>/*` or `<instance>/<db>/<schema>/<table>`; actions are `read`, `append`, `modify`, `remove` (`write` = all four; `modify`/`remove` imply `read`, so an `UPDATE … WHERE` no longer needs a declared `select`). A database row can now sit next to table rows: `{order/*: read, order/public/jobs: modify}` joins `<db>_read` plus a table group. A database grant drops to what every table named below it keeps (group roles cannot leave a table out).
-- New importable package `github.com/LucStr/pgauth/pkg/rar` (Parse, Resolve, Union, Covers, Compile) with golden vectors in `pkg/rar/testdata/vectors.json`, shared with chauth and the issuer.
-- `PgRole` takes `rows:` next to (or instead of) `grants:`; `level: read|write` grants keep working.
-- `oidc.clientCeilings: {<client_id>: [{identifier, actions}]}` caps a client's tokens as one more level.
-- Stricter claims: repeated or mixed-case actions/verbs, duplicate identifiers and more than 64 rows refuse the token. Instance and database names must match the row grammar (`[A-Za-z0-9_$-]+`, `.` also in instance names), or the config is rejected.
-- `pgauth env add` stores the scope `openid offline_access groups email` and no longer asks for `postgres:read`/`postgres:write`; the rows alone pick the access. `serve` still publishes `oidc.scopes` in discovery.
+Breaking: one row shape on every level, no old shapes accepted.
 
-Upgrading: re-run `pgauth env add <env> --force` (with `--write` if you had it) before the issuer stops accepting `postgres:*` scopes; the stored login keeps working until then. Old-shape rows keep working until the issuer stops sending them.
+- **RAR rows decide access across levels** ([ADR 0016](docs/adr/0016-rar-rows-decide-database-access.md)). Bindings, a client ceiling and the token's `authorization_details` are all rows `{identifier, actions}`, intersected table by table. Identifiers are `*`, `<instance>/<db>/*` or `<instance>/<db>/<schema>/<table>`; actions are `read`, `append`, `modify`, `remove` (`write` = all four; `modify`/`remove` imply `read`). A database row can sit next to table rows: `{order/*: read, order/public/jobs: modify}` joins `<db>_read` plus a table group. A database grant drops to what every table named below it keeps (group roles cannot leave a table out).
+- New importable package `github.com/LucStr/pgauth/pkg/rar` (Parse, Resolve, Union, Covers, Compile) with golden vectors in `pkg/rar/testdata/vectors.json`, shared with chauth and the issuer.
+- `PgRole` is `spec.rows: [{identifier, actions}]`; `spec.grants` (`level: read|write`) is gone.
+- `oidc.clientCeilings: {<client_id>: [{identifier, actions}]}` caps a client's tokens as one more level.
+- Token rows: `<instance>/<db>` identifiers and `tables`/`verbs` are refused, as are repeated or mixed-case actions, duplicate identifiers and more than 64 rows. Instance and database names must match the row grammar (`[A-Za-z0-9_$-]+`, `.` also in instance names).
+- `oidc.scopes` and discovery's `scopes` are gone. `pgauth env add` asks for `openid offline_access groups email` plus the rows.
+
+Upgrading: the issuer must send the new rows before this deploys (old-shape tokens are refused). Rewrite every `PgRole` from `grants` to `rows` (`{instance: i, database: d, level: l}` → `{identifier: i/d/*, actions: [l]}`; `database: "*"` → one row per database, or `*`) and drop `oidc.scopes` from the config. Connectors: `pgauth env add <env> --force` (with `--write` if you had it).
 
 ## v0.9.1
 

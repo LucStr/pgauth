@@ -146,8 +146,7 @@ func validSegment(s string, dotted bool) bool {
 }
 
 // Identifier checks id against the engine's grammar: "*", a database wildcard, or one table.
-// legacy also accepts a bare database, read as its wildcard.
-func (e Engine) Identifier(id string, legacy bool) (string, error) {
+func (e Engine) Identifier(id string) (string, error) {
 	if id == "*" {
 		return id, nil
 	}
@@ -164,15 +163,13 @@ func (e Engine) Identifier(id string, legacy bool) (string, error) {
 	switch {
 	case wild && n == e.dbDepth, !wild && n == e.tableDepth:
 		return id, nil
-	case legacy && !wild && n == e.dbDepth:
-		return id + "/*", nil
 	}
 	return "", fmt.Errorf("%w: %q is not *, a database wildcard or a table", ErrIdentifier, id)
 }
 
-// NewRow builds one row from its identifier and action names, without legacy shapes.
+// NewRow builds one row from its identifier and action names.
 func (e Engine) NewRow(identifier string, actions []string) (Row, error) {
-	id, err := e.Identifier(identifier, false)
+	id, err := e.Identifier(identifier)
 	if err != nil {
 		return Row{}, err
 	}

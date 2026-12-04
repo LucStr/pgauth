@@ -23,17 +23,10 @@ type Discovery struct {
 	Issuer      string     `json:"issuer"`
 	Audience    string     `json:"audience"`
 	CLIClientID string     `json:"cli_client_id"`
-	Scopes      Scopes     `json:"scopes"`
 	DetailsType string     `json:"details_type"`
 	Instances   []Instance `json:"instances"`
 	// AccessHelp says where to ask for access; empty when the server sets none.
 	AccessHelp string `json:"access_help,omitempty"`
-}
-
-// Scopes are what the connector asks the issuer for, so it issues a token for this audience; they decide no access.
-type Scopes struct {
-	Read  string `json:"read"`
-	Write string `json:"write"`
 }
 
 type Instance struct {
@@ -83,7 +76,6 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		Issuer:      s.cfg.OIDC.Issuer,
 		Audience:    s.cfg.OIDC.Audience,
 		CLIClientID: s.cfg.Discovery.CLIClientID,
-		Scopes:      Scopes{Read: s.cfg.OIDC.Scopes.Read, Write: s.cfg.OIDC.Scopes.Write},
 		DetailsType: s.cfg.OIDC.DetailsType,
 		AccessHelp:  s.cfg.AccessHelp,
 	}

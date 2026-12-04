@@ -38,8 +38,9 @@ func TestLint(t *testing.T) {
 		{"valid role, bindings to built-in and generated roles", header + `kind: PgRole
 metadata: {name: analyst}
 spec:
-  grants:
-    - {instance: cloudsql-main, database: "*", level: read}
+  rows:
+    - {identifier: cloudsql-main/order/*, actions: [read]}
+    - {identifier: cloudsql-main/assignment/*, actions: [read]}
 ---
 ` + header + `kind: PgRoleBinding
 metadata: {name: analysts}
@@ -80,7 +81,7 @@ spec: {roleRef: {kind: PgRole, name: pg-reader}, subjects: [{kind: User, name: b
 `, instances, []string{"a.yaml:6: duplicate PgRoleBinding x, first defined at a.yaml:1"}, nil},
 		{"role with a built-in name", header + `kind: PgRole
 metadata: {name: cloudsql-main.order.read}
-spec: {grants: [{instance: cloudsql-main, database: order, level: write}]}
+spec: {rows: [{identifier: cloudsql-main/order/*, actions: [write]}]}
 `, instances, []string{"a.yaml:1: PgRole cloudsql-main.order.read has the name of a built-in role"}, nil},
 		{"roleRef to a missing role", header + `kind: PgRoleBinding
 metadata: {name: x}
@@ -88,16 +89,9 @@ spec:
   roleRef: {kind: PgRole, name: cloudsql-main.billing.read}
   subjects: [{kind: User, name: a}]
 `, instances, []string{"a.yaml:5: roleRef cloudsql-main.billing.read names no PgRole"}, nil},
-		{"grants outside the config", header + `kind: PgRole
+		{"bad subject kind and missing rows", header + `kind: PgRole
 metadata: {name: x}
-spec:
-  grants:
-    - {instance: bidder, database: bids, level: read}
-    - {instance: cloudsql-main, database: billing, level: read}
-`, instances, []string{"a.yaml:6: instance bidder is not configured", "a.yaml:7: database cloudsql-main/billing is not configured"}, nil},
-		{"bad subject kind and level", header + `kind: PgRole
-metadata: {name: x}
-spec: {grants: [{instance: cloudsql-main, database: order, level: admin}]}
+spec: {grants: [{instance: cloudsql-main, database: order, level: read}]}
 ---
 ` + header + `kind: PgRoleBinding
 metadata: {name: y}
@@ -105,7 +99,7 @@ spec:
   roleRef: {kind: PgRole, name: x}
   subjects:
     - {kind: ServiceAccount, name: a}
-`, instances, []string{"a.yaml:4: spec.grants[].level must be read or write", "a.yaml:12: spec.subjects[].kind must be User or Group"}, nil},
+`, instances, []string{"a.yaml:4: unknown field spec.grants", "a.yaml:4: spec.rows is required", "a.yaml:12: spec.subjects[].kind must be User or Group"}, nil},
 		{"role written as rows", header + `kind: PgRole
 metadata: {name: jobs-writer}
 spec:
@@ -124,18 +118,12 @@ spec:
 metadata: {name: x}
 spec: {rows: [{identifier: cloudsql-main/billing/*, actions: [read]}]}
 `, instances, []string{"a.yaml:1: row cloudsql-main/billing/* names a database that is not configured"}, nil},
-		{"a grant and a row on one database", header + `kind: PgRole
-metadata: {name: x}
-spec:
-  grants: [{instance: cloudsql-main, database: order, level: read}]
-  rows: [{identifier: cloudsql-main/order/*, actions: [write]}]
-`, instances, []string{"a.yaml:1: PgRole x: a grant and a row both name cloudsql-main/order/*"}, nil},
 		{"empty file", "", instances, []string{"a.yaml:1: file has no PgRole or PgRoleBinding"}, nil},
 		{"file with only comments", "# bindings go here\n---\n", instances, []string{"a.yaml:1: file has no PgRole or PgRoleBinding"}, nil},
 		{"broken YAML", header + "kind: PgRole\nmetadata: {name: x\n", instances, []string{"a.yaml:2: yaml: line 2:"}, nil},
 		{"without a config, instances and generated roles are not checked", header + `kind: PgRole
 metadata: {name: x}
-spec: {grants: [{instance: bidder, database: bids, level: read}]}
+spec: {rows: [{identifier: bidder/bids/*, actions: [read]}]}
 ---
 ` + header + `kind: PgRoleBinding
 metadata: {name: y}

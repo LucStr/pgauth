@@ -5,7 +5,7 @@ Scoped access to Rapidata's Postgres databases: who may read or write which data
 ## Language
 
 **Database grant**:
-The right to read or write one Postgres database or a whole instance, written as a grant of a `PgRole`. Any account can be bound to one, not only staff.
+The right to act on one Postgres database or its tables, written as rows of a `PgRole`. Any account can be bound to one, not only staff.
 _Avoid_: permission, access right, ACL
 
 **Built-in role**:
@@ -15,10 +15,6 @@ _Avoid_: default role, system role
 **Role binding**:
 A `PgRoleBinding` that gives one `PgRole`'s database grants to users and groups named in the token.
 _Avoid_: assignment, membership
-
-**Database scope**:
-The OAuth scope `postgres:read` or `postgres:write` older connectors ask the issuer for. pgauth decides nothing from it, and the connector no longer sends it; authorization details do.
-_Avoid_: agent ceiling, agent limit
 
 **Database token**:
 A short-lived token for the Postgres audience that proves who the holder is (user and groups) and carries authorization details that narrow the role bindings; without them it reads at most.

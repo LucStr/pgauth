@@ -47,27 +47,12 @@ func Compile(res *Resources, instances Instances) (*Policy, Errors) {
 		if r.Name != "" {
 			p.roles[r.Name] = r
 		}
-		if instances != nil {
-			for _, g := range r.Grants {
-				dbs, ok := instances[g.Instance]
-				switch {
-				case g.Instance == "":
-				case !ok:
-					errs = append(errs, Error{g.Pos, fmt.Sprintf("instance %s is not configured", g.Instance)})
-				case g.Database != "*" && g.Database != "" && !slices.Contains(dbs, g.Database):
-					errs = append(errs, Error{g.Pos, fmt.Sprintf("database %s/%s is not configured", g.Instance, g.Database)})
-				}
+		for _, row := range r.Rows {
+			inst, rest, _ := strings.Cut(row.Identifier, "/")
+			db, _, _ := strings.Cut(rest, "/")
+			if instances != nil && row.Identifier != "*" && !slices.Contains(instances[inst], db) {
+				errs = append(errs, Error{r.Pos, fmt.Sprintf("row %s names a database that is not configured", row.Identifier)})
 			}
-			for _, row := range r.Rows {
-				inst, rest, _ := strings.Cut(row.Identifier, "/")
-				db, _, _ := strings.Cut(rest, "/")
-				if row.Identifier != "*" && !slices.Contains(instances[inst], db) {
-					errs = append(errs, Error{r.Pos, fmt.Sprintf("row %s names a database that is not configured", row.Identifier)})
-				}
-			}
-		}
-		if err := r.addGrants(instances); err != nil {
-			errs = append(errs, Error{r.Pos, err.Error()})
 		}
 	}
 	seen := map[string]*Binding{}
@@ -86,41 +71,6 @@ func Compile(res *Resources, instances Instances) (*Policy, Errors) {
 		return nil, errs
 	}
 	return p, nil
-}
-
-// addGrants turns the role's level grants into rows; a grant on database "*" names every database
-// configured on the instance, so it needs instances. Grants on one database merge by the higher level.
-func (r *Role) addGrants(instances Instances) error {
-	levels := map[string]Level{}
-	var ids []string
-	for _, g := range r.Grants {
-		dbs := []string{g.Database}
-		if g.Database == "*" {
-			dbs = instances[g.Instance]
-		}
-		for _, db := range dbs {
-			id := g.Instance + "/" + db + "/*"
-			if _, ok := levels[id]; !ok {
-				ids = append(ids, id)
-			}
-			levels[id] = max(levels[id], g.Level)
-		}
-	}
-	for _, id := range ids {
-		row, err := rar.Postgres.NewRow(id, []string{levels[id].String()})
-		if err != nil {
-			return fmt.Errorf("PgRole %s: %v", r.Name, err)
-		}
-		r.Rows = append(r.Rows, row)
-	}
-	seen := map[string]bool{}
-	for _, row := range r.Rows {
-		if seen[row.Identifier] {
-			return fmt.Errorf("PgRole %s: a grant and a row both name %s", r.Name, row.Identifier)
-		}
-		seen[row.Identifier] = true
-	}
-	return nil
 }
 
 func builtinRoles(instances Instances) []*Role {

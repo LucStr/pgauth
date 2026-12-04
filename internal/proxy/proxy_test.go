@@ -409,8 +409,9 @@ apiVersion: pgauth.dev/v1alpha1
 kind: PgRole
 metadata: {name: analyst}
 spec:
-  grants:
-    - {instance: cloudsql-main, database: "*", level: read}
+  rows:
+    - {identifier: cloudsql-main/order/*, actions: [read]}
+    - {identifier: cloudsql-main/assignment/*, actions: [read]}
 `
 
 func TestConnect(t *testing.T) {
@@ -515,7 +516,7 @@ func TestAPI(t *testing.T) {
 		t.Fatalf("discovery: %d", code)
 	}
 	if disc.Postgres != "pgauth.example.test:5432" || disc.Issuer != shared.issuer.srv.URL || disc.Audience != audience ||
-		disc.CLIClientID != "pgauth-cli" || disc.AccessHelp != "Ask in #data-access for a binding." || disc.Scopes != (api.Scopes{Read: "postgres:read", Write: "postgres:write"}) ||
+		disc.CLIClientID != "pgauth-cli" || disc.AccessHelp != "Ask in #data-access for a binding." ||
 		len(disc.Instances) != 1 || disc.Instances[0].Name != instanceName || strings.Join(disc.Instances[0].Databases, ",") != "order,assignment" {
 		t.Fatalf("discovery = %+v", disc)
 	}
@@ -560,26 +561,14 @@ func TestAPI(t *testing.T) {
 	}
 }
 
-// detail is one authorization_details row for the test audience; tables are "schema.table:verb,verb".
-func detail(id string, actions []string, tables ...string) map[string]any {
-	d := map[string]any{"type": "postgres", "locations": []string{audience}, "identifier": id}
-	if actions != nil {
-		d["actions"] = actions
-	}
-	var rules []map[string]any
-	for _, t := range tables {
-		name, verbs, _ := strings.Cut(t, ":")
-		rules = append(rules, map[string]any{"name": name, "verbs": strings.Split(verbs, ",")})
-	}
-	if rules != nil {
-		d["tables"] = rules
-	}
-	return d
+// detail is one authorization_details row for the test audience.
+func detail(id string, actions ...string) map[string]any {
+	return map[string]any{"type": "postgres", "locations": []string{audience}, "identifier": id, "actions": append([]string{}, actions...)}
 }
 
 func details(rows ...map[string]any) []map[string]any { return rows }
 
-func writeConsent() []map[string]any { return details(detail("*", []string{"write"})) }
+func writeConsent() []map[string]any { return details(detail("*", "write")) }
 
 func TestAuthorizationDetails(t *testing.T) {
 	addr, store, audit, _ := startServer(t, func(cfg *config.Config) {
@@ -593,8 +582,7 @@ func TestAuthorizationDetails(t *testing.T) {
 	t.Cleanup(func() {
 		_ = execAll(context.Background(), strings.Replace(shared.adminDSN, "/postgres?", "/order?", 1), []string{"DROP TABLE IF EXISTS audit, audit_old"})
 	})
-	run := details(detail("*", []string{"read"}), detail("cloudsql-main/order", []string{"read", "write"}),
-		detail("cloudsql-main/order", nil, "public.jobs:update", "public.items:select"))
+	run := details(detail("cloudsql-main/order/public/jobs", "modify"), detail("cloudsql-main/order/public/items", "read"))
 	tests := []struct {
 		name        string
 		claims      claims
@@ -609,32 +597,31 @@ func TestAuthorizationDetails(t *testing.T) {
 		{"undeclared update is denied", claims{details: run}, "UPDATE items SET id = 2", true, false, "", ""},
 		{"update implies select", claims{details: run}, "SELECT count(*) FROM jobs", true, true, "", ""},
 		{"update with WHERE works without a declared select", claims{details: run}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "", ""},
-		{"update and select allow WHERE", claims{details: details(detail("cloudsql-main/order", nil, "public.jobs:update,select"))}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "", ""},
-		{"insert uses the owned identity and serial sequences", claims{details: details(detail("cloudsql-main/order", nil, "public.events:insert"))}, "BEGIN; INSERT INTO events (note) VALUES ('x'); ROLLBACK", true, true, "public.events:insert", ""},
-		{"insert through a partitioned parent uses its sequences", claims{details: details(detail("cloudsql-main/order", nil, "public.plog:insert"))}, "BEGIN; INSERT INTO plog (at) VALUES ('2026-07-01'); ROLLBACK", true, true, "public.plog:insert", ""},
-		{"a table with row-level security is refused", claims{details: details(detail("cloudsql-main/order", nil, "public.secured:select"))}, "", false, false, "", ""},
-		{"a view is not a table", claims{details: details(detail("cloudsql-main/order", nil, "public.items_view:select"))}, "", false, false, "", ""},
-		{"table outside the binding's groups is denied", claims{details: details(detail("cloudsql-main/order", nil, "ops.jobs:update"))}, "", false, false, "", ""},
-		{"consent * read refuses a run insert", claims{details: details(detail("*", []string{"read"}), detail("cloudsql-main/order", nil, "public.events:insert"))}, "", false, false, "", ""},
-		{"consent * read caps write", claims{details: details(detail("*", []string{"read"}))}, "UPDATE items SET id = 2", true, false, "", ""},
-		{"consent write on the database writes", claims{details: details(detail("*", []string{"read"}), detail("cloudsql-main/order", []string{"write"}))}, "UPDATE items SET id = 2", true, true, "", ""},
-		{"claim without the database is denied", claims{details: details(detail("cloudsql-main/assignment", []string{"write"}))}, "", false, false, "", ""},
+		{"update and select allow WHERE", claims{details: details(detail("cloudsql-main/order/public/jobs", "modify"))}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "", ""},
+		{"insert uses the owned identity and serial sequences", claims{details: details(detail("cloudsql-main/order/public/events", "append"))}, "BEGIN; INSERT INTO events (note) VALUES ('x'); ROLLBACK", true, true, "public.events:insert", ""},
+		{"insert through a partitioned parent uses its sequences", claims{details: details(detail("cloudsql-main/order/public/plog", "append"))}, "BEGIN; INSERT INTO plog (at) VALUES ('2026-07-01'); ROLLBACK", true, true, "public.plog:insert", ""},
+		{"a table with row-level security is refused", claims{details: details(detail("cloudsql-main/order/public/secured", "read"))}, "", false, false, "", ""},
+		{"a view is not a table", claims{details: details(detail("cloudsql-main/order/public/items_view", "read"))}, "", false, false, "", ""},
+		{"table outside the binding's groups is denied", claims{details: details(detail("cloudsql-main/order/ops/jobs", "modify"))}, "", false, false, "", ""},
+		{"consent * read caps write", claims{details: details(detail("*", "read"))}, "UPDATE items SET id = 2", true, false, "", ""},
+		{"consent write on the database writes", claims{details: details(detail("*", "read"), detail("cloudsql-main/order/*", "write"))}, "UPDATE items SET id = 2", true, true, "", ""},
+		{"claim without the database is denied", claims{details: details(detail("cloudsql-main/assignment/*", "write"))}, "", false, false, "", ""},
 		{"unknown field is denied", claims{details: details(map[string]any{"type": "postgres", "locations": []string{audience}, "identifier": "*", "actions": []string{"read"}, "privileges": "all"})}, "", false, false, "", ""},
 		{"details for another audience are denied", claims{details: details(map[string]any{"type": "postgres", "locations": []string{"https://other"}, "identifier": "*", "actions": []string{"read"}})}, "", false, false, "", ""},
-		{"table group made for audit", claims{details: details(detail("cloudsql-main/order", nil, "public.audit:select"))}, "SELECT count(*) FROM audit", true, true, "", "SET ROLE order_service; CREATE TABLE audit (id int)"},
-		{"a renamed table keeps its group away from the new one", claims{details: details(detail("cloudsql-main/order", nil, "public.audit:select"))}, "SELECT count(*) FROM audit_old", true, false, "",
+		{"table group made for audit", claims{details: details(detail("cloudsql-main/order/public/audit", "read"))}, "SELECT count(*) FROM audit", true, true, "", "SET ROLE order_service; CREATE TABLE audit (id int)"},
+		{"a renamed table keeps its group away from the new one", claims{details: details(detail("cloudsql-main/order/public/audit", "read"))}, "SELECT count(*) FROM audit_old", true, false, "",
 			"SET ROLE order_service; ALTER TABLE audit RENAME TO audit_old; CREATE TABLE audit (id int)"},
 		{"a required-details client without the claim is refused", claims{client: "poseidon-run", scope: "postgres:write"}, "", false, false, "", ""},
-		{"a required-details client with the claim connects", claims{client: "poseidon-run", details: details(detail("*", []string{"read"}))}, "SELECT 1", true, true, "", ""},
-		{"table intent ends at the token's exp", claims{ttl: 2 * time.Second, details: details(detail("cloudsql-main/order", nil, "public.items:select"))}, "SELECT pg_sleep(4)", true, false, "", ""},
-		{"database read plus one table modify", claims{details: details(detail("cloudsql-main/order/*", []string{"read"}), detail("cloudsql-main/order/public/jobs", []string{"modify"}))},
+		{"a required-details client with the claim connects", claims{client: "poseidon-run", details: details(detail("*", "read"))}, "SELECT 1", true, true, "", ""},
+		{"table intent ends at the token's exp", claims{ttl: 2 * time.Second, details: details(detail("cloudsql-main/order/public/items", "read"))}, "SELECT pg_sleep(4)", true, false, "", ""},
+		{"database read plus one table modify", claims{details: details(detail("cloudsql-main/order/*", "read"), detail("cloudsql-main/order/public/jobs", "modify"))},
 			"UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "public.jobs:update", ""},
-		{"a table modify does not reach other tables", claims{details: details(detail("cloudsql-main/order/*", []string{"read"}), detail("cloudsql-main/order/public/jobs", []string{"modify"}))},
+		{"a table modify does not reach other tables", claims{details: details(detail("cloudsql-main/order/*", "read"), detail("cloudsql-main/order/public/jobs", "modify"))},
 			"UPDATE items SET id = 2", true, false, "", ""},
-		{"table rows alone reach only those tables", claims{details: details(detail("cloudsql-main/order/public/items", []string{"read"}))}, "SELECT count(*) FROM jobs", true, false, "public.items:select", ""},
-		{"an excluded table leaves no database grant", claims{details: details(detail("cloudsql-main/order/*", []string{"read"}), detail("cloudsql-main/order/public/items", []string{}))}, "", false, false, "", ""},
+		{"table rows alone reach only those tables", claims{details: details(detail("cloudsql-main/order/public/items", "read"))}, "SELECT count(*) FROM jobs", true, false, "public.items:select", ""},
+		{"an excluded table leaves no database grant", claims{details: details(detail("cloudsql-main/order/*", "read"), detail("cloudsql-main/order/public/items"))}, "", false, false, "", ""},
 		{"the client ceiling caps write consent", claims{client: "poseidon-run", details: writeConsent()}, "UPDATE items SET id = 2", true, false, "", ""},
-		{"missing table fails the connection", claims{details: details(detail("cloudsql-main/order", nil, "public.nope:select"))}, "", false, false, "", ""},
+		{"missing table fails the connection", claims{details: details(detail("cloudsql-main/order/public/nope", "read"))}, "", false, false, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -689,8 +676,8 @@ func TestTables(t *testing.T) {
 	}{
 		{"reader lists every table", claims{}, mari, "cloudsql-main/order", 200, "public.events:0,public.items:1,public.jobs:500,public.plog:3,public.secured:0"},
 		{"no binding on the database", claims{}, mari, "cloudsql-main/assignment", 403, ""},
-		{"details without the database", claims{groups: adm, details: details(detail("cloudsql-main/assignment", []string{"read"}))}, admins, "cloudsql-main/order", 403, ""},
-		{"table rows list only those tables", claims{groups: adm, details: details(detail("cloudsql-main/order", nil, "public.jobs:select"))}, admins, "cloudsql-main/order", 200, "public.jobs:500"},
+		{"details without the database", claims{groups: adm, details: details(detail("cloudsql-main/assignment/*", "read"))}, admins, "cloudsql-main/order", 403, ""},
+		{"table rows list only those tables", claims{groups: adm, details: details(detail("cloudsql-main/order/public/jobs", "read"))}, admins, "cloudsql-main/order", 200, "public.jobs:500"},
 		{"database not served", claims{groups: adm}, admins, "cloudsql-main/postgres", 404, ""},
 		{"no token", claims{user: "-"}, admins, "cloudsql-main/order", 401, ""},
 	}
@@ -728,7 +715,7 @@ func TestStatsRole(t *testing.T) {
 	}{
 		{"stats role set: temporary roles join it", "pgauth_stats", nil, true},
 		{"stats role unset: they do not", "", nil, false},
-		{"table intent does not join it", "pgauth_stats", details(detail("cloudsql-main/order", nil, "public.items:select")), false},
+		{"table intent does not join it", "pgauth_stats", details(detail("cloudsql-main/order/public/items", "read")), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			addr, _, _, _ := startServer(t, func(cfg *config.Config) { cfg.Instances[0].StatsRole = tt.statsRole })

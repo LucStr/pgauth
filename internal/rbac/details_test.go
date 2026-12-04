@@ -50,10 +50,6 @@ func TestEffective(t *testing.T) {
 		{"ceiling caps the token", write, `[{"identifier":"*","actions":["read"]}]`, claim(`"identifier":"*","actions":["write"]`), "read"},
 		{"empty ceiling denies", write, `[]`, claim(`"identifier":"*","actions":["write"]`), "deny"},
 		{"ceiling on another database denies", write, `[{"identifier":"main/assignment/*","actions":["write"]}]`, claim(`"identifier":"*","actions":["write"]`), "deny"},
-		{"legacy consent database", write, "", claim(`"identifier":"main/order","actions":["read","write"]`), "write"},
-		{"legacy run row", write, "", claim(`"identifier":"main/order","tables":[{"name":"public.jobs","verbs":["delete","select"]}]`), "write public.jobs:select,public.jobs:delete"},
-		{"legacy run row capped by consent", write, "", claim(`"identifier":"*","actions":["read"]`, `"identifier":"main/order","tables":[{"name":"public.jobs","verbs":["insert"]}]`), "deny"},
-		{"legacy run row of another database does not narrow this one", write, "", claim(`"identifier":"*","actions":["write"]`, `"identifier":"main/assignment","tables":[{"name":"public.jobs","verbs":["select"]}]`), "write"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

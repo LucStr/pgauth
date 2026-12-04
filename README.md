@@ -60,8 +60,9 @@ apiVersion: pgauth.dev/v1alpha1
 kind: PgRole
 metadata: {name: analytics-reader}
 spec:
-  grants:
-    - {instance: cloudsql-main, database: order, level: read}  # level: read|write; database "*" = every database of the instance
+  rows:                     # authorization details rows, see below
+    - {identifier: cloudsql-main/order/*, actions: [read]}
+    - {identifier: cloudsql-main/order/public/jobs, actions: [modify]}
 ---
 apiVersion: pgauth.dev/v1alpha1
 kind: PgRoleBinding
@@ -81,15 +82,10 @@ spec:
 - **Built-in roles** need no YAML: `pg-admin` (write on every configured database), `pg-reader`
   (read on every configured database), and `<instance>.<db>.read` / `<instance>.<db>.write` for
   every database in `instances`. A `PgRole` may not reuse their names.
-- **Rows.** A `PgRole` may also be written as authorization details rows (below) instead of, or
-  next to, `grants`: `rows: [{identifier: cloudsql-main/order/*, actions: [read]}, {identifier:
-  cloudsql-main/order/public/jobs, actions: [modify]}]`. A grant is the row `<instance>/<db>/*` at its
-  level; a grant and a row may not name the same database.
 - **Effective access** ([ADR 0016](docs/adr/0016-rar-rows-decide-database-access.md)) intersects, table
   by table, the bindings (every matching binding added up), the client's ceiling
   (`oidc.clientCeilings: {<client_id>: [rows]}`, if listed) and the token's authorization details.
-- **Scopes decide nothing** ([ADR 0015](docs/adr/0015-authorization-details-decide-not-scope.md)).
-  `oidc.scopes` is still published in discovery for older connectors; pgauth ignores a token's `scope`.
+- **Scopes decide nothing** ([ADR 0015](docs/adr/0015-authorization-details-decide-not-scope.md)); pgauth ignores a token's `scope`.
 - **Authorization details** ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)). Rows of type
   `oidc.detailsType` (default `postgres`) in the token's `authorization_details`. A token without the
   claim is `[{"*": [read]}]`, `[]` grants nothing, and one from a client listed in
@@ -106,9 +102,7 @@ spec:
   `<instance>/<db>/<schema>/<table>` (segments `[A-Za-z0-9_$-]+`, the instance may hold `.`); the most
   specific row wins. `actions` are `read`, `append`, `modify`, `remove` (`write` is all four; `modify`
   and `remove` imply `read`; `[]` grants nothing there). Unknown or repeated keys, duplicate
-  identifiers, unknown, repeated or mixed-case actions and more than 64 rows refuse the token. The
-  pre-v0.10 shapes still work: `<instance>/<db>` means its wildcard, and a row with `tables`
-  (`<schema>.<table>` × select/insert/update/delete) limits that database to those tables. The model is
+  identifiers, unknown, repeated or mixed-case actions and more than 64 rows refuse the token. The model is
   the importable package `pkg/rar`, with golden vectors in `pkg/rar/testdata/vectors.json`.
 
   On a database the result becomes group roles and table groups: the database joins `<db>_read`
@@ -255,7 +249,7 @@ values; `require` encrypts without verifying the server certificate, `verify-ca`
   and `pgauth.selftest.runs` by `result` (`pass`, `fail`). A self-test role left by a crash is swept
   like any dead owner's role.
 - **HTTPS API** (`http.listen`, same certificate as Postgres; [ADR 0011](docs/adr/0011-serve-publishes-discovery-and-access.md)):
-  - `GET /.well-known/pgauth` → `{postgres, issuer, audience, cli_client_id, scopes: {read, write},
+  - `GET /.well-known/pgauth` → `{postgres, issuer, audience, cli_client_id,
     details_type, instances: [{name, databases}]}`, public, so a connector can set itself up from a host name.
   - `GET /v1/access` with `Authorization: Bearer <token>` → `[{instance, database, level}]`: every
     database the token reaches, after the bindings and its authorization details.

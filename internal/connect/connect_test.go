@@ -151,7 +151,6 @@ func TestAddEnv(t *testing.T) {
 	disc := func(issuer string) *api.Discovery {
 		return &api.Discovery{
 			Postgres: "pgauth.example.com:5432", Issuer: issuer, Audience: "https://postgres.example.com", CLIClientID: "pgauth-cli",
-			Scopes: api.Scopes{Read: "postgres:read", Write: "postgres:write"},
 		}
 	}
 	tests := []struct {

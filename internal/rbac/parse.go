@@ -45,18 +45,8 @@ type Pos struct {
 
 func (p Pos) String() string { return fmt.Sprintf("%s:%d", p.File, p.Line) }
 
-type Grant struct {
-	Instance string
-	// Database "*" means every database of the instance.
-	Database string
-	Level    Level
-	Pos      Pos
-}
-
 type Role struct {
-	Name   string
-	Grants []Grant
-	// Rows are written as authorization_details rows; Compile adds the grants to them.
+	Name    string
 	Rows    []rar.Row
 	Builtin bool
 	Pos     Pos
@@ -241,49 +231,19 @@ func (p *parser) object(n *yaml.Node, res *Resources) {
 }
 
 func (p *parser) role(spec *yaml.Node, name string) *Role {
-	m := p.fields(spec, "spec", "grants", "rows")
+	m := p.fields(spec, "spec", "rows")
 	if m == nil {
 		return nil
 	}
-	r := &Role{Name: name}
-	_, hasRows := m["rows"]
-	if _, ok := m["grants"]; ok || !hasRows {
-		r.Grants = p.grants(m, spec)
+	if _, ok := m["rows"]; !ok {
+		p.errorf(spec, "spec.rows is required")
+		return nil
 	}
-	if hasRows {
-		r.Rows = p.rows(m, spec)
-	}
-	return r
-}
-
-func (p *parser) grants(m map[string]*yaml.Node, spec *yaml.Node) []Grant {
-	var out []Grant
-	for _, g := range p.list(m, "grants", "spec", spec) {
-		gm := p.fields(g, "spec.grants[]", "instance", "database", "level")
-		if gm == nil {
-			continue
-		}
-		grant := Grant{
-			Instance: p.str(gm, "instance", "spec.grants[]", g),
-			Database: p.str(gm, "database", "spec.grants[]", g),
-			Pos:      p.pos(g),
-		}
-		switch lv := p.str(gm, "level", "spec.grants[]", g); lv {
-		case "read":
-			grant.Level = Read
-		case "write":
-			grant.Level = Write
-		case "":
-		default:
-			p.errorf(gm["level"], "spec.grants[].level must be read or write, got %s", lv)
-		}
-		out = append(out, grant)
-	}
-	return out
+	return &Role{Name: name, Rows: p.rows(m)}
 }
 
 // rows reads spec.rows: [{identifier, actions}], the shape of an authorization_details row.
-func (p *parser) rows(m map[string]*yaml.Node, spec *yaml.Node) []rar.Row {
+func (p *parser) rows(m map[string]*yaml.Node) []rar.Row {
 	out := []rar.Row{}
 	if m["rows"].Kind != yaml.SequenceNode {
 		p.errorf(m["rows"], "spec.rows must be a list")

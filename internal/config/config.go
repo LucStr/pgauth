@@ -84,7 +84,6 @@ type OIDC struct {
 	GroupsClaim             string `json:"groupsClaim"`
 	// GroupsPrefix is prepended to every group from the token before bindings are matched.
 	GroupsPrefix  string `json:"groupsPrefix"`
-	Scopes        Scopes `json:"scopes"`
 	ClientIDClaim string `json:"clientIdClaim"`
 	// AllowedClients restricts the client a token was issued to; empty allows any.
 	AllowedClients []string `json:"allowedClients"`
@@ -110,12 +109,6 @@ func (o OIDC) Ceiling(client string) ([]rar.Row, bool) {
 		return []rar.Row{}, true
 	}
 	return rows, true
-}
-
-// Scopes are what the connector asks the issuer for to get a token for this audience; they decide no access.
-type Scopes struct {
-	Read  string `json:"read"`
-	Write string `json:"write"`
 }
 
 type Instance struct {
@@ -185,12 +178,6 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.OIDC.GroupsClaim == "" {
 		c.OIDC.GroupsClaim = "groups"
-	}
-	if c.OIDC.Scopes.Read == "" {
-		c.OIDC.Scopes.Read = "postgres:read"
-	}
-	if c.OIDC.Scopes.Write == "" {
-		c.OIDC.Scopes.Write = "postgres:write"
 	}
 	if c.OIDC.DetailsType == "" {
 		c.OIDC.DetailsType = "postgres"
@@ -274,7 +261,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("instances[%d].databases must list the databases pgauth serves", i))
 		}
 		for _, db := range in.Databases {
-			if _, err := rar.Postgres.Identifier(in.Name+"/"+db+"/*", false); err != nil {
+			if _, err := rar.Postgres.Identifier(in.Name + "/" + db + "/*"); err != nil {
 				errs = append(errs, fmt.Errorf("instances[%d]: %s/%s cannot be named by authorization details rows: %w", i, in.Name, db, err))
 			}
 		}
