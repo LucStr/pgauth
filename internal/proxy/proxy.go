@@ -34,6 +34,7 @@ import (
 	"github.com/LucStr/pgauth/internal/rbac"
 	"github.com/LucStr/pgauth/internal/roles"
 	"github.com/LucStr/pgauth/internal/token"
+	"github.com/LucStr/pgauth/pkg/rar"
 )
 
 const handshakeTimeout = 30 * time.Second
@@ -428,7 +429,7 @@ func (s *Server) connect(conn net.Conn, backend *pgproto3.Backend, startup *pgpr
 		fail(backend, "28000", "pgauth: "+reason)
 		return
 	}
-	if d.tables != nil {
+	if len(d.tables) > 0 {
 		groups, err := s.tableGroups(ctx, in, a.db, d.tables)
 		if err != nil {
 			finish("error", err.Error())
@@ -479,7 +480,7 @@ func (s *Server) connect(conn net.Conn, backend *pgproto3.Backend, startup *pgpr
 
 	_ = conn.SetDeadline(time.Time{})
 	maxAge := time.Duration(s.cfg.MaxConnectionAge)
-	if d.tables != nil && !claims.Expiry.IsZero() {
+	if len(d.tables) > 0 && !claims.Expiry.IsZero() {
 		maxAge = min(maxAge, time.Until(claims.Expiry))
 	}
 	splice(conn, upstream.Conn, maxAge, s.stopping)
@@ -487,15 +488,15 @@ func (s *Server) connect(conn net.Conn, backend *pgproto3.Backend, startup *pgpr
 
 type decision struct {
 	bindings []string
-	granted  rbac.Level // from the bindings
-	level    rbac.Level // after the authorization details
-	// tables is nil for the whole database, else the only tables and verbs the connection gets.
+	granted  rbac.Level // from the bindings alone
+	level    rbac.Level // the highest the connection reaches after every level
+	// tables are the table grants beyond what groupRoles give on the whole database.
 	tables     []rbac.TableGrant
 	groupRoles []string
 }
 
-// authorize decides the access on instance/db from the role bindings narrowed by the token's
-// authorization details, or returns a reason to deny.
+// authorize decides the access on instance/db from the role bindings narrowed by the client's
+// ceiling and the token's authorization details, or returns a reason to deny.
 func (s *Server) authorize(claims token.Claims, instName, db string) (*instance, decision, string) {
 	var d decision
 	in, ok := s.instances[instName]
@@ -513,24 +514,27 @@ func (s *Server) authorize(claims token.Claims, instName, db string) (*instance,
 		return nil, d, "access rules are not loaded"
 	}
 	who := rbac.Who{User: claims.Username, Groups: claims.Groups, FoldUser: s.cfg.OIDC.FoldUsername()}
-	d.granted, d.bindings = policy.Access(who, instName, db)
+	bindings, matched := policy.Rows(who, instName, db)
+	d.bindings = matched
+	if granted, err := rbac.Effective([][]rar.Row{bindings}, instName, db); err == nil {
+		d.granted = granted.Max()
+	}
 	if d.granted == rbac.None {
 		return nil, d, denial(instName, db, claims.Username, s.cfg.AccessHelp)
 	}
-	access, err := rbac.Effective(d.granted, claims.Details, instName, db)
+	access, err := rbac.Effective(rbac.Levels(s.cfg.OIDC, bindings, claims), instName, db)
 	if err != nil {
-		d.level = rbac.None
 		return nil, d, err.Error()
 	}
-	d.level, d.tables = access.Level, access.Tables
-	if d.tables == nil {
+	d.level, d.tables = access.Max(), access.Tables
+	if access.Level >= rbac.Read {
 		d.groupRoles = []string{s.cfg.GroupRole("read", db)}
-		if d.level == rbac.Write {
+		if access.Level == rbac.Write {
 			d.groupRoles = append(d.groupRoles, s.cfg.GroupRole("write", db))
 		}
-	}
-	if in.cfg.StatsRole != "" && d.tables == nil {
-		d.groupRoles = append(d.groupRoles, in.cfg.StatsRole)
+		if in.cfg.StatsRole != "" {
+			d.groupRoles = append(d.groupRoles, in.cfg.StatsRole)
+		}
 	}
 	return in, d, ""
 }

@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/LucStr/pgauth/pkg/rar"
 )
 
 const APIVersion = "pgauth.dev/v1alpha1"
@@ -52,8 +54,10 @@ type Grant struct {
 }
 
 type Role struct {
-	Name    string
-	Grants  []Grant
+	Name   string
+	Grants []Grant
+	// Rows are written as authorization_details rows; Compile adds the grants to them.
+	Rows    []rar.Row
 	Builtin bool
 	Pos     Pos
 }
@@ -237,11 +241,23 @@ func (p *parser) object(n *yaml.Node, res *Resources) {
 }
 
 func (p *parser) role(spec *yaml.Node, name string) *Role {
-	m := p.fields(spec, "spec", "grants")
+	m := p.fields(spec, "spec", "grants", "rows")
 	if m == nil {
 		return nil
 	}
 	r := &Role{Name: name}
+	_, hasRows := m["rows"]
+	if _, ok := m["grants"]; ok || !hasRows {
+		r.Grants = p.grants(m, spec)
+	}
+	if hasRows {
+		r.Rows = p.rows(m, spec)
+	}
+	return r
+}
+
+func (p *parser) grants(m map[string]*yaml.Node, spec *yaml.Node) []Grant {
+	var out []Grant
 	for _, g := range p.list(m, "grants", "spec", spec) {
 		gm := p.fields(g, "spec.grants[]", "instance", "database", "level")
 		if gm == nil {
@@ -261,9 +277,44 @@ func (p *parser) role(spec *yaml.Node, name string) *Role {
 		default:
 			p.errorf(gm["level"], "spec.grants[].level must be read or write, got %s", lv)
 		}
-		r.Grants = append(r.Grants, grant)
+		out = append(out, grant)
 	}
-	return r
+	return out
+}
+
+// rows reads spec.rows: [{identifier, actions}], the shape of an authorization_details row.
+func (p *parser) rows(m map[string]*yaml.Node, spec *yaml.Node) []rar.Row {
+	out := []rar.Row{}
+	if m["rows"].Kind != yaml.SequenceNode {
+		p.errorf(m["rows"], "spec.rows must be a list")
+		return out
+	}
+	for _, n := range m["rows"].Content {
+		rm := p.fields(n, "spec.rows[]", "identifier", "actions")
+		if rm == nil {
+			continue
+		}
+		id := p.str(rm, "identifier", "spec.rows[]", n)
+		a, ok := rm["actions"]
+		if !ok || a.Kind != yaml.SequenceNode {
+			p.errorf(n, "spec.rows[].actions must be a list")
+			continue
+		}
+		var names []string
+		for _, v := range a.Content {
+			names = append(names, v.Value)
+		}
+		row, err := rar.Postgres.NewRow(id, names)
+		if err != nil {
+			p.errorf(n, "spec.rows[]: %v", err)
+			continue
+		}
+		out = append(out, row)
+	}
+	if err := rar.Check(out); err != nil {
+		p.errorf(m["rows"], "spec.rows: %v", err)
+	}
+	return out
 }
 
 func (p *parser) binding(spec *yaml.Node, name string) *Binding {

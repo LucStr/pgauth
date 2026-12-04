@@ -234,7 +234,7 @@ func envCmd(args []string) error {
 	fs := flag.NewFlagSet("env "+args[0], flag.ExitOnError)
 	path := fs.String("config", "", "connect.yaml")
 	ca := fs.String("ca", "", "env add: PEM file with the CA that signed the server's certificate")
-	write := fs.Bool("write", false, "env add: ask for the write scope instead of read")
+	write := fs.Bool("write", false, "env add: ask for write consent on every database instead of read")
 	noLogin := fs.Bool("no-login", false, "env add: do not log in now")
 	force := fs.Bool("force", false, "env add: replace an environment whose issuer or token source changed")
 	idePort := fs.Int("ide-port", 0, "env add: also listen on 127.0.0.1:<port> for this environment, where bare names work (for IDEs)")

@@ -16,6 +16,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 
 	"github.com/LucStr/pgauth/internal/config"
+	"github.com/LucStr/pgauth/pkg/rar"
 )
 
 type Claims struct {
@@ -25,8 +26,9 @@ type Claims struct {
 	// Groups carry the configured prefix.
 	Groups []string
 	Expiry time.Time
-	// Details are the authorization_details rows of the configured type; nil when the token has no such claim.
-	Details []Detail
+	// Details is the token's level of authorization_details rows of the configured type; a token
+	// without the claim reads everything (rar.Default).
+	Details []rar.Row
 }
 
 type Verifier struct {
@@ -124,14 +126,14 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Claims, error) {
 	if err := tok.Claims(&payload); err != nil {
 		return Claims{}, fmt.Errorf("%w: unreadable claims", ErrDenied)
 	}
-	details, found, err := DetailsClaim(payload)
-	if err == nil && found {
-		c.Details, err = ParseDetails(details, v.cfg.DetailsType, v.cfg.Audience)
+	details, err := rar.FindClaim(payload)
+	if err == nil {
+		c.Details, err = rar.Parse(rar.Postgres.WithType(v.cfg.DetailsType), v.cfg.Audience, details)
 	}
 	if err != nil {
 		return Claims{}, fmt.Errorf("%w: claim authorization_details: %v", ErrDenied, err)
 	}
-	if !found && slices.Contains(v.cfg.RequireDetailsClients, c.ClientID) {
+	if details == nil && slices.Contains(v.cfg.RequireDetailsClients, c.ClientID) {
 		return Claims{}, fmt.Errorf("%w: client %q must send authorization_details", ErrDenied, c.ClientID)
 	}
 	return c, nil

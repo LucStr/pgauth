@@ -17,7 +17,7 @@ A `PgRoleBinding` that gives one `PgRole`'s database grants to users and groups 
 _Avoid_: assignment, membership
 
 **Database scope**:
-The OAuth scope `postgres:read` or `postgres:write` the connector asks the issuer for, so it issues a token for the Postgres audience. pgauth decides nothing from it; authorization details do.
+The OAuth scope `postgres:read` or `postgres:write` older connectors ask the issuer for. pgauth decides nothing from it, and the connector no longer sends it; authorization details do.
 _Avoid_: agent ceiling, agent limit
 
 **Database token**:
@@ -25,15 +25,27 @@ A short-lived token for the Postgres audience that proves who the holder is (use
 _Avoid_: JWT, access token, credential
 
 **Authorization details**:
-Rows in a database token that narrow access below the role bindings, never above: consent rows per database, and table intent for one run.
+Rows in a database token that narrow access below the role bindings, never above: consent rows, and table intent for one run.
 _Avoid_: RAR, permissions claim, token grants
 
+**Row**:
+One `{identifier, actions}` entry: actions (read, append, modify, remove) on `*`, a database wildcard or one table. Every level is a set of rows, and inside one the most specific identifier wins.
+_Avoid_: rule, permission, grant
+
+**Level**:
+One set of rows access is intersected over: the bindings, the client ceiling, the owner's consent, a run's narrowing.
+_Avoid_: layer, tier
+
+**Client ceiling**:
+The rows `oidc.clientCeilings` sets for one OAuth client; its tokens never reach past them.
+_Avoid_: max level, client scope
+
 **Consent row**:
-An authorization detail a person chose for their agents: read or write on every database (`*`) or on one database. The row naming one database wins over `*`.
+A row a person chose for their agents, typically read or write on `*` or on one database.
 _Avoid_: override, database scope
 
 **Table intent**:
-The tables and verbs (select, insert, update, delete) a run declares for one database; with it, that database reaches only those tables.
+The table rows a run declares; a database it names that way reaches only those tables.
 _Avoid_: table scope, run scope, table grant
 
 **Table group**:

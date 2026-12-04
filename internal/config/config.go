@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/LucStr/pgauth/pkg/rar"
 )
 
 type Config struct {
@@ -92,6 +94,22 @@ type OIDC struct {
 	// DetailsType is the authorization_details type (RFC 9396) pgauth enforces; a row of another type
 	// with an unknown or repeated key refuses the token, a well-formed one grants nothing here.
 	DetailsType string `json:"detailsType"`
+	// ClientCeilings caps each listed client (client_id/azp) at its rows, one more level intersected
+	// with the bindings and the token; a client not listed has no ceiling.
+	ClientCeilings map[string]json.RawMessage `json:"clientCeilings"`
+}
+
+// Ceiling is the level of client's ceiling rows, if it has one; rows that do not parse grant nothing.
+func (o OIDC) Ceiling(client string) ([]rar.Row, bool) {
+	raw, ok := o.ClientCeilings[client]
+	if !ok {
+		return nil, false
+	}
+	rows, err := rar.ParseRows(rar.Postgres, raw)
+	if err != nil {
+		return []rar.Row{}, true
+	}
+	return rows, true
 }
 
 // Scopes are what the connector asks the issuer for to get a token for this audience; they decide no access.
@@ -239,6 +257,11 @@ func (c *Config) Validate() error {
 	if len(c.Instances) == 0 {
 		errs = append(errs, errors.New("instances needs at least one entry"))
 	}
+	for client, raw := range c.OIDC.ClientCeilings {
+		if _, err := rar.ParseRows(rar.Postgres, raw); err != nil {
+			errs = append(errs, fmt.Errorf("oidc.clientCeilings.%s: %w", client, err))
+		}
+	}
 	seen := map[string]bool{}
 	for i, in := range c.Instances {
 		if in.Name == "" || strings.Contains(in.Name, "/") || seen[in.Name] {
@@ -249,6 +272,11 @@ func (c *Config) Validate() error {
 		req(in.CredentialsFile, fmt.Sprintf("instances[%d].credentialsFile", i))
 		if len(in.Databases) == 0 {
 			errs = append(errs, fmt.Errorf("instances[%d].databases must list the databases pgauth serves", i))
+		}
+		for _, db := range in.Databases {
+			if _, err := rar.Postgres.Identifier(in.Name+"/"+db+"/*", false); err != nil {
+				errs = append(errs, fmt.Errorf("instances[%d]: %s/%s cannot be named by authorization details rows: %w", i, in.Name, db, err))
+			}
 		}
 	}
 	return errors.Join(errs...)

@@ -9,7 +9,19 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/LucStr/pgauth/pkg/rar"
 )
+
+// level is what the bindings alone give who on instance/db.
+func (p *Policy) level(who Who, instance, db string) (Level, []string) {
+	rows, matched := p.Rows(who, instance, db)
+	a, err := Effective([][]rar.Row{rows}, instance, db)
+	if err != nil {
+		return None, matched
+	}
+	return a.Max(), matched
+}
 
 var instances = Instances{"cloudsql-main": {"order", "assignment"}}
 
@@ -94,6 +106,30 @@ spec:
   subjects:
     - {kind: ServiceAccount, name: a}
 `, instances, []string{"a.yaml:4: spec.grants[].level must be read or write", "a.yaml:12: spec.subjects[].kind must be User or Group"}, nil},
+		{"role written as rows", header + `kind: PgRole
+metadata: {name: jobs-writer}
+spec:
+  rows:
+    - {identifier: cloudsql-main/order/*, actions: [read]}
+    - {identifier: cloudsql-main/order/public/jobs, actions: [append, modify]}
+`, instances, nil, nil},
+		{"bad rows", header + `kind: PgRole
+metadata: {name: x}
+spec:
+  rows:
+    - {identifier: cloudsql-main/order/public/*, actions: [read]}
+    - {identifier: "*", actions: [select]}
+`, instances, []string{"a.yaml:6: spec.rows[]: bad identifier", "a.yaml:7: spec.rows[]: *: bad action"}, nil},
+		{"row outside the config", header + `kind: PgRole
+metadata: {name: x}
+spec: {rows: [{identifier: cloudsql-main/billing/*, actions: [read]}]}
+`, instances, []string{"a.yaml:1: row cloudsql-main/billing/* names a database that is not configured"}, nil},
+		{"a grant and a row on one database", header + `kind: PgRole
+metadata: {name: x}
+spec:
+  grants: [{instance: cloudsql-main, database: order, level: read}]
+  rows: [{identifier: cloudsql-main/order/*, actions: [write]}]
+`, instances, []string{"a.yaml:1: PgRole x: a grant and a row both name cloudsql-main/order/*"}, nil},
 		{"empty file", "", instances, []string{"a.yaml:1: file has no PgRole or PgRoleBinding"}, nil},
 		{"file with only comments", "# bindings go here\n---\n", instances, []string{"a.yaml:1: file has no PgRole or PgRoleBinding"}, nil},
 		{"broken YAML", header + "kind: PgRole\nmetadata: {name: x\n", instances, []string{"a.yaml:2: yaml: line 2:"}, nil},
@@ -186,7 +222,7 @@ func TestReloadWaitsForFilesToSettle(t *testing.T) {
 	if err := store.Update(files); err != nil {
 		t.Fatal(err)
 	}
-	if l, _ := store.Policy().Access(Who{User: "second@example.com"}, "cloudsql-main", "order"); l != Read {
+	if l, _ := store.Policy().level(Who{User: "second@example.com"}, "cloudsql-main", "order"); l != Read {
 		t.Fatalf("level = %v, want read from the settled file", l)
 	}
 }
@@ -212,7 +248,7 @@ func TestLastValidWins(t *testing.T) {
 		if s.Policy() == nil {
 			return None
 		}
-		l, _ := s.Policy().Access(Who{User: "mari@example.com"}, "cloudsql-main", "order")
+		l, _ := s.Policy().level(Who{User: "mari@example.com"}, "cloudsql-main", "order")
 		return l
 	}
 	waitFor := func(what string, ok func() bool) {

@@ -125,8 +125,8 @@ func (s *Server) holder(w http.ResponseWriter, r *http.Request) func(instance, d
 	}
 	who := rbac.Who{User: claims.Username, Groups: claims.Groups, FoldUser: s.cfg.OIDC.FoldUsername()}
 	return func(instance, db string) (rbac.Access, error) {
-		granted, _ := policy.Access(who, instance, db)
-		return rbac.Effective(granted, claims.Details, instance, db)
+		bindings, _ := policy.Rows(who, instance, db)
+		return rbac.Effective(rbac.Levels(s.cfg.OIDC, bindings, claims), instance, db)
 	}
 }
 
@@ -138,8 +138,8 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 	out := []Access{}
 	for _, in := range s.cfg.Instances {
 		for _, db := range in.Databases {
-			if a, err := access(in.Name, db); err == nil && a.Level > rbac.None {
-				out = append(out, Access{Instance: in.Name, Database: db, Level: a.Level.String()})
+			if a, err := access(in.Name, db); err == nil {
+				out = append(out, Access{Instance: in.Name, Database: db, Level: a.Max().String()})
 			}
 		}
 	}
@@ -162,9 +162,6 @@ func (s *Server) listTables(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, err := access(instance, db)
-	if err == nil && a.Level == rbac.None {
-		err = fmt.Errorf("no access to %s", id)
-	}
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -174,7 +171,7 @@ func (s *Server) listTables(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "list tables: "+err.Error())
 		return
 	}
-	if a.Tables != nil {
+	if a.Level == rbac.None {
 		tables = slices.DeleteFunc(tables, func(t Table) bool {
 			return !slices.ContainsFunc(a.Tables, func(g rbac.TableGrant) bool { return g.Schema == t.Schema && g.Table == t.Table })
 		})

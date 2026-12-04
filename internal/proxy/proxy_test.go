@@ -585,6 +585,7 @@ func TestAuthorizationDetails(t *testing.T) {
 	addr, store, audit, _ := startServer(t, func(cfg *config.Config) {
 		cfg.OIDC.AllowedClients = append(cfg.OIDC.AllowedClients, "poseidon-run")
 		cfg.OIDC.RequireDetailsClients = []string{"poseidon-run"}
+		cfg.OIDC.ClientCeilings = map[string]json.RawMessage{"poseidon-run": json.RawMessage(`[{"identifier":"*","actions":["read"]}]`)}
 	})
 	if err := store.Update([]rbac.File{{Name: "row.yaml", Data: []byte(adminBinding)}}); err != nil {
 		t.Fatal(err)
@@ -603,11 +604,11 @@ func TestAuthorizationDetails(t *testing.T) {
 		wantTables  string // the connect record's tables, when set
 		before      string // run as the table owner in order first, when set
 	}{
-		{"declared update succeeds", claims{details: run}, "UPDATE jobs SET state = 'failed'", true, true, "public.items:select,public.jobs:update", ""},
+		{"declared update succeeds", claims{details: run}, "UPDATE jobs SET state = 'failed'", true, true, "public.items:select,public.jobs:select,public.jobs:update", ""},
 		{"declared select succeeds", claims{details: run}, "SELECT count(*) FROM items", true, true, "", ""},
 		{"undeclared update is denied", claims{details: run}, "UPDATE items SET id = 2", true, false, "", ""},
-		{"update without select cannot read", claims{details: run}, "SELECT count(*) FROM jobs", true, false, "", ""},
-		{"update with WHERE needs select too", claims{details: run}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, false, "", ""},
+		{"update implies select", claims{details: run}, "SELECT count(*) FROM jobs", true, true, "", ""},
+		{"update with WHERE works without a declared select", claims{details: run}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "", ""},
 		{"update and select allow WHERE", claims{details: details(detail("cloudsql-main/order", nil, "public.jobs:update,select"))}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "", ""},
 		{"insert uses the owned identity and serial sequences", claims{details: details(detail("cloudsql-main/order", nil, "public.events:insert"))}, "BEGIN; INSERT INTO events (note) VALUES ('x'); ROLLBACK", true, true, "public.events:insert", ""},
 		{"insert through a partitioned parent uses its sequences", claims{details: details(detail("cloudsql-main/order", nil, "public.plog:insert"))}, "BEGIN; INSERT INTO plog (at) VALUES ('2026-07-01'); ROLLBACK", true, true, "public.plog:insert", ""},
@@ -626,6 +627,13 @@ func TestAuthorizationDetails(t *testing.T) {
 		{"a required-details client without the claim is refused", claims{client: "poseidon-run", scope: "postgres:write"}, "", false, false, "", ""},
 		{"a required-details client with the claim connects", claims{client: "poseidon-run", details: details(detail("*", []string{"read"}))}, "SELECT 1", true, true, "", ""},
 		{"table intent ends at the token's exp", claims{ttl: 2 * time.Second, details: details(detail("cloudsql-main/order", nil, "public.items:select"))}, "SELECT pg_sleep(4)", true, false, "", ""},
+		{"database read plus one table modify", claims{details: details(detail("cloudsql-main/order/*", []string{"read"}), detail("cloudsql-main/order/public/jobs", []string{"modify"}))},
+			"UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "public.jobs:update", ""},
+		{"a table modify does not reach other tables", claims{details: details(detail("cloudsql-main/order/*", []string{"read"}), detail("cloudsql-main/order/public/jobs", []string{"modify"}))},
+			"UPDATE items SET id = 2", true, false, "", ""},
+		{"table rows alone reach only those tables", claims{details: details(detail("cloudsql-main/order/public/items", []string{"read"}))}, "SELECT count(*) FROM jobs", true, false, "public.items:select", ""},
+		{"an excluded table leaves no database grant", claims{details: details(detail("cloudsql-main/order/*", []string{"read"}), detail("cloudsql-main/order/public/items", []string{}))}, "", false, false, "", ""},
+		{"the client ceiling caps write consent", claims{client: "poseidon-run", details: writeConsent()}, "UPDATE items SET id = 2", true, false, "", ""},
 		{"missing table fails the connection", claims{details: details(detail("cloudsql-main/order", nil, "public.nope:select"))}, "", false, false, "", ""},
 	}
 	for _, tt := range tests {

@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.10.0
+
+- **RAR rows decide access across levels** ([ADR 0016](docs/adr/0016-rar-rows-decide-database-access.md)). Bindings, a client ceiling and the token's `authorization_details` are all rows `{identifier, actions}`, intersected table by table. Identifiers are `*`, `<instance>/<db>/*` or `<instance>/<db>/<schema>/<table>`; actions are `read`, `append`, `modify`, `remove` (`write` = all four; `modify`/`remove` imply `read`, so an `UPDATE … WHERE` no longer needs a declared `select`). A database row can now sit next to table rows: `{order/*: read, order/public/jobs: modify}` joins `<db>_read` plus a table group. A database grant drops to what every table named below it keeps (group roles cannot leave a table out).
+- New importable package `github.com/LucStr/pgauth/pkg/rar` (Parse, Resolve, Union, Covers, Compile) with golden vectors in `pkg/rar/testdata/vectors.json`, shared with chauth and the issuer.
+- `PgRole` takes `rows:` next to (or instead of) `grants:`; `level: read|write` grants keep working.
+- `oidc.clientCeilings: {<client_id>: [{identifier, actions}]}` caps a client's tokens as one more level.
+- Stricter claims: repeated or mixed-case actions/verbs, duplicate identifiers and more than 64 rows refuse the token. Instance and database names must match the row grammar (`[A-Za-z0-9_$-]+`, `.` also in instance names), or the config is rejected.
+- `pgauth env add` stores the scope `openid offline_access groups email` and no longer asks for `postgres:read`/`postgres:write`; the rows alone pick the access. `serve` still publishes `oidc.scopes` in discovery.
+
+Upgrading: re-run `pgauth env add <env> --force` (with `--write` if you had it) before the issuer stops accepting `postgres:*` scopes; the stored login keeps working until then. Old-shape rows keep working until the issuer stops sending them.
+
 ## v0.9.1
 
 - Fix: on a host without an unlocked keychain (a headless Linux VM without Secret Service), `pgauth env login` lost the refresh token and `pgauth connect` was not logged in. `pgauth connect` now starts serving, then logs in for every browser environment without a usable refresh token, keychain or not (one browser login at a time; a failed one is retried by the next connection), keeps the token in memory (never on disk) and warns once that you will log in again when it restarts. `pgauth env login`, `env add` and `ls` there still work and warn once that the token is lost when the command exits and `pgauth connect` logs in itself.

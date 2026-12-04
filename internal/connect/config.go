@@ -208,9 +208,9 @@ func AddEnv(f *File, name, apiURL string, d *api.Discovery, o AddOptions) error 
 			}
 		}
 	}
-	scope, action := d.Scopes.Read, "read"
+	action := "read"
 	if o.Write {
-		scope, action = d.Scopes.Write, "write"
+		action = "write"
 	}
 	details, err := consentDetails(d, action)
 	if err != nil {
@@ -225,7 +225,7 @@ func AddEnv(f *File, name, apiURL string, d *api.Discovery, o AddOptions) error 
 		ServerCA: o.CA,
 		Token: TokenConfig{
 			Login: "browser", Issuer: d.Issuer, ClientID: d.CLIClientID, Resource: d.Audience,
-			Scope:                strings.TrimSpace("openid offline_access " + scope),
+			Scope:                LoginScope,
 			AuthorizationDetails: details,
 		},
 	}
@@ -235,6 +235,10 @@ func AddEnv(f *File, name, apiURL string, d *api.Discovery, o AddOptions) error 
 	}
 	return nil
 }
+
+// LoginScope is what a browser login asks for besides its authorization details, which alone pick
+// the database access; the issuer picks the audience from the resource parameter.
+const LoginScope = "openid offline_access groups email"
 
 // consentDetails is one consent row on every database the server serves, at action.
 func consentDetails(d *api.Discovery, action string) (string, error) {

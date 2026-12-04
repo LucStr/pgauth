@@ -18,13 +18,17 @@ oidc:
   usernameCaseInsensitive: true      # default; User subjects match the username ignoring case
   groupsClaim: groups                # default; matched by `kind: Group` subjects; array, or a string for one group
   groupsPrefix: ""                   # default; prepended to every group from the token
-  scopes:                            # defaults; a token with neither scope is refused
-    read: postgres:read              #   caps access at read
-    write: postgres:write            #   allows write where a binding grants it
+  scopes:                            # defaults; published in discovery for older connectors, decide nothing
+    read: postgres:read
+    write: postgres:write
   clientIdClaim: client_id           # default; falls back to azp
   requireDetailsClients: []           # clients whose tokens must carry authorization_details (e.g. agent clients)
   detailsType: postgres              # default; authorization_details rows of this type narrow access
   allowedClients: []                 # empty allows any client
+  clientCeilings:                    # rows a client's tokens never reach past; unlisted clients have none
+    poseidon-run:
+      - {identifier: "*", actions: [read]}
+      - {identifier: main/orders/*, actions: [write]}
 
 rbac:
   dir: /etc/pgauth/rbac              # PgRole / PgRoleBinding YAML, reread on change

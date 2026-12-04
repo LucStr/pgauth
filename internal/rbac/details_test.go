@@ -5,52 +5,72 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LucStr/pgauth/internal/token"
+	"github.com/LucStr/pgauth/pkg/rar"
 )
 
 func TestEffective(t *testing.T) {
-	consent := func(id string, actions ...string) token.Detail {
-		return token.Detail{Type: "postgres", Identifier: id, Actions: actions}
+	const aud = "https://postgres.example.test"
+	rows := func(t *testing.T, s string) []rar.Row {
+		r, err := rar.ParseRows(rar.Postgres, []byte(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
 	}
-	tables := func(id string, rules ...token.TableRule) token.Detail {
-		return token.Detail{Type: "postgres", Identifier: id, Tables: rules}
+	claim := func(rows ...string) string {
+		for i, r := range rows {
+			rows[i] = `{"type":"postgres","locations":["` + aud + `"],` + r + `}`
+		}
+		return "[" + strings.Join(rows, ",") + "]"
 	}
-	rule := func(name string, verbs ...string) token.TableRule { return token.TableRule{Name: name, Verbs: verbs} }
+	const (
+		write = `[{"identifier":"main/order/*","actions":["write"]}]`
+		read  = `[{"identifier":"main/order/*","actions":["read"]}]`
+	)
 	tests := []struct {
-		name    string
-		granted Level
-		details []token.Detail
-		want    string // "level" or "level tables", or "deny"
+		name     string
+		bindings string
+		ceiling  string // "" for a client without one
+		claim    string // "" for a token without the claim
+		want     string // "<level> <table grants>", or "deny"
 	}{
-		{"no claim caps write bindings at read", Write, nil, "read"},
-		{"no claim keeps read bindings", Read, nil, "read"},
-		{"no claim without binding", None, nil, "none"},
-		{"empty claim denies", Write, []token.Detail{}, "deny"},
-		{"* read caps write", Write, []token.Detail{consent("*", "read")}, "read"},
-		{"exact write wins over * read", Write, []token.Detail{consent("*", "read"), consent("main/order", "read", "write")}, "write"},
-		{"exact read wins over * write", Write, []token.Detail{consent("*", "write"), consent("main/order", "read")}, "read"},
-		{"details never raise the bindings", Read, []token.Detail{consent("main/order", "write")}, "read"},
-		{"other database only denies", Write, []token.Detail{consent("main/assignment", "write")}, "deny"},
-		{"other instance only denies", Write, []token.Detail{consent("bidder/order", "write")}, "deny"},
-		{"table rows reach only those tables", Write, []token.Detail{
-			consent("*", "read"), consent("main/order", "read", "write"),
-			tables("main/order", rule("public.jobs", "update"), rule("public.customers", "select")),
-		}, "write public.customers:select,public.jobs:update"},
-		{"narrowed run token without consent rows", Write, []token.Detail{tables("main/order", rule("public.jobs", "delete", "select", "select"))}, "write public.jobs:delete,public.jobs:select"},
-		{"select-only tables are read", Write, []token.Detail{tables("main/order", rule("public.jobs", "select"))}, "read public.jobs:select"},
-		{"verbs over the bindings are dropped", Read, []token.Detail{tables("main/order", rule("public.jobs", "update", "select"))}, "read public.jobs:select"},
-		{"verbs over the consent row are dropped", Write, []token.Detail{consent("main/order", "read"), tables("main/order", rule("public.jobs", "update", "select"))}, "read public.jobs:select"},
-		{"nothing left denies", Read, []token.Detail{tables("main/order", rule("public.jobs", "update"))}, "deny"},
-		{"consent * read refuses a run insert", Write, []token.Detail{consent("*", "read"), tables("main/order", rule("public.jobs", "insert"))}, "deny"},
-		{"consent db read refuses a run insert", Write, []token.Detail{consent("main/order", "read"), tables("main/order", rule("public.jobs", "insert"))}, "deny"},
-		{"consent * write allows a run insert", Write, []token.Detail{consent("*", "write"), tables("main/order", rule("public.jobs", "insert"))}, "write public.jobs:insert"},
-		{"consent db read wins over * write for a run", Write, []token.Detail{consent("*", "write"), consent("main/order", "read"), tables("main/order", rule("public.jobs", "insert", "select"))}, "read public.jobs:select"},
-		{"table rows of another database do not narrow this one", Write, []token.Detail{consent("*", "write"), tables("main/assignment", rule("public.jobs", "select"))}, "write"},
+		{"no claim caps write bindings at read", write, "", "", "read"},
+		{"no claim keeps read bindings", read, "", "", "read"},
+		{"empty claim denies", write, "", "[]", "deny"},
+		{"* read caps write", write, "", claim(`"identifier":"*","actions":["read"]`), "read"},
+		{"database write wins over * read", write, "", claim(`"identifier":"*","actions":["read"]`, `"identifier":"main/order/*","actions":["write"]`), "write"},
+		{"database read wins over * write", write, "", claim(`"identifier":"*","actions":["write"]`, `"identifier":"main/order/*","actions":["read"]`), "read"},
+		{"details never raise the bindings", read, "", claim(`"identifier":"main/order/*","actions":["write"]`), "read"},
+		{"other database only denies", write, "", claim(`"identifier":"main/assignment/*","actions":["write"]`), "deny"},
+		{"database read plus one table modify", write, "", claim(`"identifier":"main/order/*","actions":["read"]`, `"identifier":"main/order/public/jobs","actions":["modify"]`), "write public.jobs:update"},
+		{"tables only", write, "", claim(`"identifier":"main/order/public/jobs","actions":["remove"]`, `"identifier":"main/order/public/c","actions":["append"]`), "write public.c:insert,public.jobs:select,public.jobs:delete"},
+		{"table rows over read bindings drop to select", read, "", claim(`"identifier":"main/order/public/jobs","actions":["write"]`), "read public.jobs:select"},
+		{"an excluded table lowers the database to nothing", write, "", claim(`"identifier":"main/order/*","actions":["write"]`, `"identifier":"main/order/public/secret","actions":[]`), "deny"},
+		{"table bindings reach that table only", `[{"identifier":"main/order/public/jobs","actions":["read"]}]`, "", claim(`"identifier":"*","actions":["write"]`), "read public.jobs:select"},
+		{"ceiling caps the token", write, `[{"identifier":"*","actions":["read"]}]`, claim(`"identifier":"*","actions":["write"]`), "read"},
+		{"empty ceiling denies", write, `[]`, claim(`"identifier":"*","actions":["write"]`), "deny"},
+		{"ceiling on another database denies", write, `[{"identifier":"main/assignment/*","actions":["write"]}]`, claim(`"identifier":"*","actions":["write"]`), "deny"},
+		{"legacy consent database", write, "", claim(`"identifier":"main/order","actions":["read","write"]`), "write"},
+		{"legacy run row", write, "", claim(`"identifier":"main/order","tables":[{"name":"public.jobs","verbs":["delete","select"]}]`), "write public.jobs:select,public.jobs:delete"},
+		{"legacy run row capped by consent", write, "", claim(`"identifier":"*","actions":["read"]`, `"identifier":"main/order","tables":[{"name":"public.jobs","verbs":["insert"]}]`), "deny"},
+		{"legacy run row of another database does not narrow this one", write, "", claim(`"identifier":"*","actions":["write"]`, `"identifier":"main/assignment","tables":[{"name":"public.jobs","verbs":["select"]}]`), "write"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Effective(tt.granted, tt.details, "main", "order")
-			s := got.Level.String()
+			var raw []byte
+			if tt.claim != "" {
+				raw = []byte(tt.claim)
+			}
+			token, err := rar.Parse(rar.Postgres, aud, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			levels := [][]rar.Row{rows(t, tt.bindings)}
+			if tt.ceiling != "" {
+				levels = append(levels, rows(t, tt.ceiling))
+			}
+			got, err := Effective(append(levels, token), "main", "order")
+			s := got.Max().String()
 			if got.Tables != nil {
 				var ts []string
 				for _, g := range got.Tables {
