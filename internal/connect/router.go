@@ -267,7 +267,7 @@ func (r *Router) LogInMissing(ctx context.Context) {
 			continue
 		}
 		if _, err := c.Token(ctx); err != nil && ctx.Err() == nil {
-			r.log.Warn(fmt.Sprintf("could not log in to %s: %v; restart pgauth connect to try again (with a keychain, pgauth env login %s also works)", name, err, name), "env", name)
+			r.log.Warn(fmt.Sprintf("could not log in to %s: %v; the next connection to %s logs in again", name, err, name), "env", name)
 		}
 	}
 }

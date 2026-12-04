@@ -72,7 +72,6 @@ type Connector struct {
 	accessExp time.Time
 	// refreshed is the latest refresh token; when Store cannot keep it, it is the only copy.
 	refreshed   string
-	unstored    bool
 	storeWarned bool
 }
 
@@ -117,7 +116,7 @@ func (c *Connector) Login(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if cleared != nil && !c.unstored {
+	if cleared != nil && !c.storeWarned {
 		c.log.Warn("could not clear the stored refresh token", "env", c.opts.Env, "error", cleared)
 	}
 	return nil
@@ -159,7 +158,6 @@ func (c *Connector) Token(ctx context.Context) (string, error) {
 	if tok.RefreshToken != "" {
 		c.refreshed = tok.RefreshToken
 		err := c.opts.Store.Set(c.storeKey(), tok.RefreshToken)
-		c.unstored = err != nil
 		if err != nil && !c.storeWarned {
 			c.storeWarned = true
 			msg := "no unlocked keychain; token kept in memory only and lost when this command exits; `pgauth connect` logs in itself"
