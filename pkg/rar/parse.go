@@ -19,8 +19,7 @@ type wireRow struct {
 }
 
 var (
-	rowKeys  = []string{"type", "locations", "identifier", "actions"}
-	bareKeys = []string{"identifier", "actions"}
+	rowKeys = []string{"type", "locations", "identifier", "actions"}
 )
 
 // Parse reads an authorization_details claim and returns the token level of rows of e.Type. Rows of
@@ -56,33 +55,10 @@ func Parse(e Engine, audience string, raw []byte) ([]Row, error) {
 		}
 		rows = append(rows, r)
 	}
-	return rows, Check(rows)
-}
-
-// ParseRows reads a level written in configuration: [{"identifier", "actions"}].
-func ParseRows(e Engine, raw []byte) ([]Row, error) {
-	if err := checkKeys(raw, bareKeys); err != nil {
+	if err := Check(rows); err != nil {
 		return nil, err
 	}
-	var wire []struct {
-		Identifier *string   `json:"identifier"`
-		Actions    *[]string `json:"actions"`
-	}
-	if err := json.Unmarshal(raw, &wire); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrShape, err)
-	}
-	rows := []Row{}
-	for i, w := range wire {
-		if w.Identifier == nil || w.Actions == nil {
-			return nil, fmt.Errorf("row %d: %w: needs identifier and actions", i, ErrShape)
-		}
-		r, err := e.NewRow(*w.Identifier, *w.Actions)
-		if err != nil {
-			return nil, fmt.Errorf("row %d: %w", i, err)
-		}
-		rows = append(rows, r)
-	}
-	return rows, Check(rows)
+	return rows, nil
 }
 
 // FindClaim returns the raw authorization_details value of a JWT payload; a duplicate top-level key
@@ -94,7 +70,7 @@ func FindClaim(payload []byte) (raw json.RawMessage, err error) {
 			return skip(dec)
 		}
 		if err := dec.Decode(&raw); err != nil {
-			return err
+			return fmt.Errorf("%w: %v", ErrShape, err)
 		}
 		if raw == nil {
 			raw = json.RawMessage("null")
@@ -137,8 +113,10 @@ func array(dec *json.Decoder, elem func() error) error {
 			return err
 		}
 	}
-	_, err := dec.Token()
-	return err
+	if _, err := dec.Token(); err != nil {
+		return fmt.Errorf("%w: %v", ErrShape, err)
+	}
+	return nil
 }
 
 // object walks one JSON object; allowed nil accepts any key, but every key may appear only once.
@@ -164,8 +142,10 @@ func object(dec *json.Decoder, allowed []string, value func(key string) error) e
 			return err
 		}
 	}
-	_, err := dec.Token()
-	return err
+	if _, err := dec.Token(); err != nil {
+		return fmt.Errorf("%w: %v", ErrShape, err)
+	}
+	return nil
 }
 
 func skip(dec *json.Decoder) error {

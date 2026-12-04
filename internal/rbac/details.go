@@ -26,6 +26,21 @@ func (a Access) Max() Level {
 	return level
 }
 
+// Granted is the highest level rows give anywhere on instance/db, before any narrowing or the
+// rounding of database grants: write when any action beyond read is left.
+func Granted(rows []rar.Row, instance, db string) Level {
+	level := None
+	for _, r := range rar.Resolve(rows).Database(instance + "/" + db) {
+		switch {
+		case r.Actions&^rar.Read != 0:
+			return Write
+		case r.Actions != 0:
+			level = Read
+		}
+	}
+	return level
+}
+
 // TableGrant is one verb (select, insert, update, delete) on one table.
 type TableGrant struct{ Schema, Table, Verb string }
 

@@ -515,11 +515,8 @@ func (s *Server) authorize(claims token.Claims, instName, db string) (*instance,
 	}
 	who := rbac.Who{User: claims.Username, Groups: claims.Groups, FoldUser: s.cfg.OIDC.FoldUsername()}
 	bindings, matched := policy.Rows(who, instName, db)
-	d.bindings = matched
-	if granted, err := rbac.Effective([][]rar.Row{bindings}, instName, db); err == nil {
-		d.granted = granted.Max()
-	}
-	if d.granted == rbac.None {
+	d.bindings, d.granted = matched, rbac.Granted(bindings, instName, db)
+	if len(matched) == 0 {
 		return nil, d, denial(instName, db, claims.Username, s.cfg.AccessHelp)
 	}
 	access, err := rbac.Effective([][]rar.Row{bindings, claims.Details}, instName, db)

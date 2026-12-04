@@ -422,7 +422,16 @@ func TestConnect(t *testing.T) {
 		admins         = binding("admins", "pg-admin", group("postgres-admins"))
 		readers        = binding("readers", "pg-reader", group("postgres-admins"))
 		analysts       = analystRole + binding("analysts", "analyst", group("analysts"))
-		admin          = []string{"postgres-admins"}
+		noItems        = `
+apiVersion: pgauth.dev/v1alpha1
+kind: PgRole
+metadata: {name: no-items}
+spec:
+  rows:
+    - {identifier: cloudsql-main/order/*, actions: [read]}
+    - {identifier: cloudsql-main/order/public/items, actions: []}
+` + binding("no-items", "no-items", user(defaultUser))
+		admin = []string{"postgres-admins"}
 	)
 	tests := []struct {
 		name        string
@@ -450,7 +459,8 @@ func TestConnect(t *testing.T) {
 		{"pg-admin cannot drop tables", claims{groups: admin, details: writeConsent()}, admins, "cloudsql-main/order", "DROP TABLE items", true, false, ""},
 		{"pg-reader with write consent stays read", claims{groups: admin, details: writeConsent()}, readers, "cloudsql-main/order", "DELETE FROM items", true, false, ""},
 		{"union of bindings takes the highest level", claims{groups: admin, details: writeConsent()}, readers + mariOrderWrite, "cloudsql-main/order", "UPDATE items SET id = id", true, true, ""},
-		{"custom role with database * reads every database", claims{user: "bo@example.com", groups: []string{"analysts"}}, analysts, "cloudsql-main/assignment", "SELECT count(*) FROM items", true, true, ""},
+		{"custom role rows read each database they name", claims{user: "bo@example.com", groups: []string{"analysts"}}, analysts, "cloudsql-main/assignment", "SELECT count(*) FROM items", true, true, ""},
+		{"a binding excluding one table still serves a token for another", claims{details: details(detail("cloudsql-main/order/public/jobs", "read"))}, noItems, "cloudsql-main/order", "SELECT count(*) FROM jobs", true, true, "read/read"},
 		{"other group matches nothing", claims{user: "bo@example.com", groups: []string{"interns"}}, admins + analysts, "cloudsql-main/order", "", false, false, ""},
 		{"pgauth-cli client is allowed", claims{client: "pgauth-cli"}, mariOrderRead, "cloudsql-main/order", "SELECT 1", true, true, ""},
 		{"client outside the allowlist", claims{client: "other-app"}, mariOrderRead, "cloudsql-main/order", "", false, false, ""},
@@ -596,7 +606,6 @@ func TestAuthorizationDetails(t *testing.T) {
 		{"undeclared update is denied", claims{details: run}, "UPDATE items SET id = 2", true, false, "", ""},
 		{"update implies select", claims{details: run}, "SELECT count(*) FROM jobs", true, true, "", ""},
 		{"update with WHERE works without a declared select", claims{details: run}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "", ""},
-		{"update and select allow WHERE", claims{details: details(detail("cloudsql-main/order/public/jobs", "modify"))}, "UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "", ""},
 		{"insert uses the owned identity and serial sequences", claims{details: details(detail("cloudsql-main/order/public/events", "append"))}, "BEGIN; INSERT INTO events (note) VALUES ('x'); ROLLBACK", true, true, "public.events:insert", ""},
 		{"insert through a partitioned parent uses its sequences", claims{details: details(detail("cloudsql-main/order/public/plog", "append"))}, "BEGIN; INSERT INTO plog (at) VALUES ('2026-07-01'); ROLLBACK", true, true, "public.plog:insert", ""},
 		{"a table with row-level security is refused", claims{details: details(detail("cloudsql-main/order/public/secured", "read"))}, "", false, false, "", ""},

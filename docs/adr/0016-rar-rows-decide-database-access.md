@@ -10,4 +10,5 @@ No previous shape survives: `<instance>/<db>` rows, `tables` × SQL verbs and `P
 
 - A database-wide result still maps to the `<db>_read` / `<db>_write` group roles, which cannot leave a table out. So a database's group grant drops to what every table named below it also keeps, rounded down to read or write: `{db/*: write, db/s/secret: []}` gives no database grant at all, and `{db/*: [read, append]}` gives read. This under-grant is deliberate; the fix, a schema or per-table grant set read from the catalog, is a later change.
 - A schema wildcard (`<instance>/<db>/<schema>/*`) is rejected in v1; the algebra already handles any wildcard depth, so adding it is a parser change.
-- The connector asks with `resource` and rows only; `oidc.scopes` is gone. The issuer must send the new rows before pgauth deploys.
+- The connector asks with `resource`, the rows and the scope `openid offline_access groups email`, which the issuer must accept for its client; `oidc.scopes` is gone. The issuer must send the new rows before pgauth deploys.
+- Every row in the claim, of any type, may carry only `type`, `locations`, `identifier` and `actions`: the issuer must not put other resources' rows with extra RFC 9396 fields into a database token.

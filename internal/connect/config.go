@@ -166,8 +166,8 @@ func (e *EnvConfig) APIURL() string {
 func KeychainKey(name string, t TokenConfig) string {
 	key := "env/" + name + " " + t.Issuer + " " + t.ClientID
 	if t.AuthorizationDetails != "" {
-		// A refresh token keeps the details of its grant, so new details need a new login.
-		sum := sha256.Sum256([]byte(t.AuthorizationDetails))
+		// A refresh token keeps the scope and details of its grant, so changing either needs a new login.
+		sum := sha256.Sum256([]byte(t.Scope + "\x00" + t.AuthorizationDetails))
 		key += " " + hex.EncodeToString(sum[:4])
 	}
 	return key

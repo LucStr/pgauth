@@ -10,7 +10,7 @@ Breaking: one row shape on every level, no old shapes accepted.
 - Token rows: `<instance>/<db>` identifiers and `tables`/`verbs` are refused, as are repeated or mixed-case actions, duplicate identifiers and more than 64 rows. Instance and database names must match the row grammar (`[A-Za-z0-9_$-]+`, `.` also in instance names).
 - `oidc.scopes` and discovery's `scopes` are gone. `pgauth env add` asks for `openid offline_access groups email` plus the rows.
 
-Upgrading: the issuer must send the new rows before this deploys (old-shape tokens are refused). Rewrite every `PgRole` from `grants` to `rows` (`{instance: i, database: d, level: l}` → `{identifier: i/d/*, actions: [l]}`; `database: "*"` → one row per database, or `*`) and drop `oidc.scopes` from the config. Connectors: `pgauth env add <env> --force` (with `--write` if you had it).
+Upgrading, in this order: the issuer sends the new rows (v0.9.0 refuses all but `*` rows, so non-`*` tokens fail until the next step), then the RBAC files, config and v0.10.0 roll out together (v0.10.0 refuses old-shape tokens until they expire, and a config with `oidc.scopes` does not load). Rewrite every `PgRole` from `grants` to `rows` (`{instance: i, database: d, level: l}` → `{identifier: i/d/*, actions: [l]}`; `database: "*"` → one row per database of that instance, and a database added later needs its own row; `*` would also cover other instances) and drop `oidc.scopes` from the config. Connectors: `pgauth env add <env> <host> --force` (with `--write` if you had it), then restart `pgauth connect` / the service; the first connection logs in again.
 
 ## v0.9.1
 

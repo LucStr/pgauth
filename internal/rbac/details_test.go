@@ -1,6 +1,7 @@
 package rbac
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,11 +12,22 @@ import (
 func TestEffective(t *testing.T) {
 	const aud = "https://postgres.example.test"
 	rows := func(t *testing.T, s string) []rar.Row {
-		r, err := rar.ParseRows(rar.Postgres, []byte(s))
-		if err != nil {
+		var wire []struct {
+			Identifier string   `json:"identifier"`
+			Actions    []string `json:"actions"`
+		}
+		if err := json.Unmarshal([]byte(s), &wire); err != nil {
 			t.Fatal(err)
 		}
-		return r
+		out := []rar.Row{}
+		for _, w := range wire {
+			r, err := rar.Postgres.NewRow(w.Identifier, w.Actions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, r)
+		}
+		return out
 	}
 	claim := func(rows ...string) string {
 		for i, r := range rows {
