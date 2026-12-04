@@ -65,7 +65,7 @@ func Effective(levels [][]rar.Row, instance, db string) (Access, error) {
 		}
 	}
 	if out.Level == None && len(out.Tables) == 0 {
-		return Access{}, fmt.Errorf("the token's authorization details leave nothing on %s", id)
+		return Access{}, fmt.Errorf("nothing on %s is left once the bindings and the token's authorization details intersect (a database grant drops to what every table named below it keeps)", id)
 	}
 	return out, nil
 }

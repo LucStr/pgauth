@@ -9,18 +9,12 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/LucStr/pgauth/pkg/rar"
 )
 
 // level is what the bindings alone give who on instance/db.
 func (p *Policy) level(who Who, instance, db string) (Level, []string) {
 	rows, matched := p.Rows(who, instance, db)
-	a, err := Effective([][]rar.Row{rows}, instance, db)
-	if err != nil {
-		return None, matched
-	}
-	return a.Max(), matched
+	return Granted(rows, instance, db), matched
 }
 
 var instances = Instances{"cloudsql-main": {"order", "assignment"}}
