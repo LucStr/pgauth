@@ -36,6 +36,10 @@ type Options struct {
 	Store       TokenStore
 	// StoreKey names the refresh token in Store; default: issuer, client and resource.
 	StoreKey string
+	// Env names the environment in log lines.
+	Env string
+	// Resident is set for pgauth connect, which keeps a token kept only in memory until it exits.
+	Resident bool
 }
 
 // TokenStore keeps the refresh token between runs.
@@ -66,7 +70,9 @@ type Connector struct {
 	disc      *discovery
 	access    string
 	accessExp time.Time
-	refreshed string
+	// refreshed is the latest refresh token; when Store cannot keep it, it is the only copy.
+	refreshed   string
+	storeWarned bool
 }
 
 // accessMargin is how long a cached access token must still be valid; pgauth checks it only at connect.
@@ -104,11 +110,16 @@ func (c *Connector) Login(ctx context.Context) error {
 	c.mu.Lock()
 	c.access, c.refreshed = "", ""
 	c.mu.Unlock()
-	if err := c.opts.Store.Delete(c.storeKey()); err != nil {
-		c.log.Warn("could not clear the stored refresh token", "error", err)
+	cleared := c.opts.Store.Delete(c.storeKey())
+	if _, err := c.Token(ctx); err != nil {
+		return err
 	}
-	_, err := c.Token(ctx)
-	return err
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cleared != nil && !c.storeWarned {
+		c.log.Warn("could not clear the stored refresh token", "env", c.opts.Env, "error", cleared)
+	}
+	return nil
 }
 
 // Token returns a database token valid for at least accessMargin, refreshing or logging in as needed.
@@ -146,8 +157,14 @@ func (c *Connector) Token(ctx context.Context) (string, error) {
 	c.accessExp = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second)
 	if tok.RefreshToken != "" {
 		c.refreshed = tok.RefreshToken
-		if err := c.opts.Store.Set(c.storeKey(), tok.RefreshToken); err != nil {
-			c.log.Warn("could not save the refresh token; you will log in again next run", "error", err)
+		err := c.opts.Store.Set(c.storeKey(), tok.RefreshToken)
+		if err != nil && !c.storeWarned {
+			c.storeWarned = true
+			msg := "no unlocked keychain; token kept in memory only and lost when this command exits; `pgauth connect` logs in itself"
+			if c.opts.Resident {
+				msg = "no unlocked keychain; token kept in memory only, you will log in again when pgauth connect restarts"
+			}
+			c.log.Warn(msg, "env", c.opts.Env, "error", err)
 		}
 	}
 	return c.access, nil

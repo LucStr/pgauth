@@ -259,6 +259,8 @@ type BuildOptions struct {
 	Log          *slog.Logger
 	// CacheDir keeps each environment's last discovery; empty disables the disk cache.
 	CacheDir string
+	// Resident is set for pgauth connect, which outlives one command (see Options.Resident).
+	Resident bool
 }
 
 // BuildEnvs turns a validated config into environments ready to serve.
@@ -286,6 +288,7 @@ func (f *File) BuildEnvs(o BuildOptions) ([]*Env, error) {
 				Issuer: t.Issuer, ClientID: t.ClientID, Resource: t.Resource, Scope: t.Scope, AuthorizationDetails: t.AuthorizationDetails,
 				Server: ec.Server, ServerCA: ca,
 				CallbackPort: o.CallbackPort, OpenBrowser: o.OpenBrowser, Store: o.Store, StoreKey: KeychainKey(name, t),
+				Env: name, Resident: o.Resident,
 			}, o.Log)
 			if err != nil {
 				return nil, fmt.Errorf("environment %s: %w", name, err)

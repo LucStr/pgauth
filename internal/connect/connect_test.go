@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -305,5 +307,102 @@ func TestDiscoveryFallback(t *testing.T) {
 	}
 	if lookupTimeout != 3*time.Second {
 		t.Errorf("default lookup timeout = %s, want 3s", lookupTimeout)
+	}
+}
+
+type lockedKeychain struct{ sets *atomic.Int32 }
+
+func (lockedKeychain) Get(string) (string, error) { return "", errors.New("keychain locked") }
+func (k lockedKeychain) Set(string, string) error {
+	k.sets.Add(1)
+	return errors.New("failed to unlock correct collection '/org/freedesktop/secrets/collection/login'")
+}
+func (lockedKeychain) Delete(string) error { return errors.New("keychain locked") }
+
+// TestNoKeychain: with a keychain that keeps nothing, login and connect each log in once and warn
+// exactly once that the token lives in memory only; connect then refreshes from memory, writing
+// nothing under HOME.
+func TestNoKeychain(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	var logins, refreshes atomic.Int32
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			fmt.Fprintf(w, `{"authorization_endpoint":"http://%s/authorize","token_endpoint":"http://%s/token"}`, r.Host, r.Host)
+		case "/token":
+			_ = r.ParseForm()
+			switch r.PostForm.Get("grant_type") {
+			case "authorization_code":
+				logins.Add(1)
+			case "refresh_token":
+				if r.PostForm.Get("refresh_token") != "refresh-1" {
+					http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+					return
+				}
+				refreshes.Add(1)
+			}
+			// expires_in 1 is below accessMargin, so every later token must refresh from memory.
+			fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"refresh-1","expires_in":1}`, jwtExpiring(time.Now().Add(time.Second)))
+		}
+	}))
+	defer issuer.Close()
+	browser := func(authURL string) error {
+		u, _ := url.Parse(authURL)
+		q := u.Query()
+		go func() {
+			if resp, err := http.Get(q.Get("redirect_uri") + "?code=c&state=" + url.QueryEscape(q.Get("state"))); err == nil {
+				resp.Body.Close()
+			}
+		}()
+		return nil
+	}
+	tests := []struct {
+		name        string
+		login       bool // pgauth env login instead of pgauth connect
+		connections int
+		refreshes   int32
+		warning     string
+	}{
+		{"login succeeds and warns", true, 0, 0, "lost when this command exits"},
+		{"connect logs in once and serves from memory", false, 3, 3, "you will log in again when pgauth connect restarts"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logins.Store(0)
+			refreshes.Store(0)
+			var sets atomic.Int32
+			var logged strings.Builder
+			log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			c, err := New(Options{Issuer: issuer.URL, ClientID: "cli", Server: "pgauth.example.com:5432", Store: lockedKeychain{&sets}, StoreKey: "prod",
+				Env: "prod", Resident: !tt.login, OpenBrowser: browser}, log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			if tt.login {
+				err = c.Login(ctx)
+			} else {
+				NewRouter([]*Env{{Name: "prod", up: &upstream{tokens: c}}}, log).LogInMissing(ctx)
+			}
+			if err != nil {
+				t.Fatalf("login: %v", err)
+			}
+			for range tt.connections {
+				if tok, err := c.Token(ctx); err != nil || tok == "" {
+					t.Fatalf("connection token: %q, %v", tok, err)
+				}
+			}
+			if logins.Load() != 1 || refreshes.Load() != tt.refreshes || sets.Load() == 0 {
+				t.Fatalf("logins %d, refreshes %d, keychain sets %d; want 1, %d, >0", logins.Load(), refreshes.Load(), sets.Load(), tt.refreshes)
+			}
+			if n := strings.Count(logged.String(), "level=WARN"); n != 1 || !strings.Contains(logged.String(), tt.warning) || !strings.Contains(logged.String(), "env=prod") {
+				t.Fatalf("%d warnings, want 1 for env prod saying %q:\n%s", n, tt.warning, logged.String())
+			}
+			if entries, _ := os.ReadDir(home); len(entries) != 0 {
+				t.Fatalf("files written under HOME: %v", entries)
+			}
+		})
 	}
 }

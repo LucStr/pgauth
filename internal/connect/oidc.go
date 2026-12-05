@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -51,8 +52,13 @@ func discover(ctx context.Context, issuer string) (*discovery, error) {
 	return &d, nil
 }
 
+// loginMu runs one browser login at a time: every environment shares the callback port.
+var loginMu sync.Mutex
+
 // login runs the authorization code flow with PKCE through the browser and a loopback redirect.
 func (c *Connector) login(ctx context.Context, d *discovery) (*tokenResponse, error) {
+	loginMu.Lock()
+	defer loginMu.Unlock()
 	verifier := randomString(32)
 	challenge := sha256.Sum256([]byte(verifier))
 	state := randomString(16)
