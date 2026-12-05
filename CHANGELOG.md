@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.10.0
+
+Breaking: one row shape on every level, no old shapes accepted.
+
+- **RAR rows decide access across levels** ([ADR 0016](docs/adr/0016-rar-rows-decide-database-access.md)). Bindings and the token's `authorization_details` are both rows `{identifier, actions}`, intersected table by table. Identifiers are `*`, `<instance>/<db>/*` or `<instance>/<db>/<schema>/<table>`; actions are `read`, `append`, `modify`, `remove` (`write` = all four; `modify`/`remove` imply `read`). A database row can sit next to table rows: `{order/*: read, order/public/jobs: modify}` joins `<db>_read` plus a table group. A database grant drops to what every table named below it keeps (group roles cannot leave a table out).
+- New importable package `github.com/LucStr/pgauth/pkg/rar` (Parse, Resolve, Union, Covers, Compile) with golden vectors in `pkg/rar/testdata/vectors.json`, shared with chauth and the issuer.
+- `PgRole` is `spec.rows: [{identifier, actions}]`; `spec.grants` (`level: read|write`) is gone.
+- Token rows: `<instance>/<db>` identifiers and `tables`/`verbs` are refused, as are repeated or mixed-case actions, duplicate identifiers and more than 64 rows. Instance and database names must match the row grammar (`[A-Za-z0-9_$-]+`, `.` also in instance names).
+- `oidc.scopes` and discovery's `scopes` are gone. `pgauth env add` asks for `openid offline_access groups email` plus the rows.
+
+Upgrading, in this order: the issuer sends the new rows (v0.9.0 refuses all but `*` rows, so non-`*` tokens fail until the next step), then the RBAC files, config and v0.10.0 roll out together (v0.10.0 refuses old-shape tokens until they expire, and a config with `oidc.scopes` does not load). Rewrite every `PgRole` from `grants` to `rows` (`{instance: i, database: d, level: l}` → `{identifier: i/d/*, actions: [l]}`; `database: "*"` → one row per database of that instance, and a database added later needs its own row; `*` would also cover other instances) and drop `oidc.scopes` from the config. Connectors: `pgauth env add <env> <host> --force` (with `--write` if you had it), then restart `pgauth connect` / the service; the first connection logs in again.
+
 ## v0.9.1
 
 - Fix: on a host without an unlocked keychain (a headless Linux VM without Secret Service), `pgauth env login` lost the refresh token and `pgauth connect` was not logged in. `pgauth connect` now starts serving, then logs in for every browser environment without a usable refresh token, keychain or not (one browser login at a time; a failed one is retried by the next connection), keeps the token in memory (never on disk) and warns once that you will log in again when it restarts. `pgauth env login`, `env add` and `ls` there still work and warn once that the token is lost when the command exits and `pgauth connect` logs in itself.

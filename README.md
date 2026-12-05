@@ -14,7 +14,7 @@ psql "host=pgauth.example.com dbname=main/orders sslmode=verify-full" # password
 
 - **Not a fine-grained authorization engine.** pgauth decides read, write or nothing on a database,
   from role bindings (see [Access model](#access-model)); a token's authorization details can only
-  narrow that, down to verbs on named tables. Row and column rules stay in Postgres grants. Projects like [pgauthz](https://github.com/thomasdarimont/pgauthz) evaluate
+  narrow that, down to actions on named tables. Row and column rules stay in Postgres grants. Projects like [pgauthz](https://github.com/thomasdarimont/pgauthz) evaluate
   authorization inside Postgres; pgauth does not.
 - **Not a connection pooler.** Every client connection is one upstream connection. PgBouncer or
   another pooler can sit behind pgauth if you need pooling.
@@ -31,8 +31,8 @@ psql "host=pgauth.example.com dbname=main/orders sslmode=verify-full" # password
 4. The token names a user (`email` by default) and groups (`groups`). The role bindings decide the
    level on the requested database, the token's authorization details narrow it (see
    [Access model](#access-model)), and the level picks the group roles: read
-   joins `<db>_read`, write joins `<db>_read` and `<db>_write` (`groupRoles`); table intent joins only
-   the table groups instead. No access means no connection.
+   joins `<db>_read`, write joins `<db>_read` and `<db>_write` (`groupRoles`); rows naming tables
+   join table groups. No access means no connection.
 5. pgauth creates or reuses the temporary role `pgauth_<sub8>_<hash6>`, where `hash6` covers the
    subject, client, database, level and group roles. The role is a member of those group roles, of
    `pgauth_temp` and, when the instance sets `statsRole`, of that role, carries `COMMENT ON ROLE` with the full subject, user, client and creation time, and
@@ -60,8 +60,9 @@ apiVersion: pgauth.dev/v1alpha1
 kind: PgRole
 metadata: {name: analytics-reader}
 spec:
-  grants:
-    - {instance: cloudsql-main, database: order, level: read}  # level: read|write; database "*" = every database of the instance
+  rows:                     # authorization details rows, see below
+    - {identifier: cloudsql-main/order/*, actions: [read]}
+    - {identifier: cloudsql-main/order/public/jobs, actions: [modify]}
 ---
 apiVersion: pgauth.dev/v1alpha1
 kind: PgRoleBinding
@@ -81,41 +82,43 @@ spec:
 - **Built-in roles** need no YAML: `pg-admin` (write on every configured database), `pg-reader`
   (read on every configured database), and `<instance>.<db>.read` / `<instance>.<db>.write` for
   every database in `instances`. A `PgRole` may not reuse their names.
-- **Effective access** is the highest level over every binding that matches the user or one of their
-  groups. Write implies read.
-- **Scopes decide nothing** ([ADR 0015](docs/adr/0015-authorization-details-decide-not-scope.md)).
-  `oidc.scopes` only tells the connector what to ask the issuer for so it issues a token for this
-  audience; pgauth ignores a token's `scope`.
-- **Authorization details** ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396), [ADR 0013](docs/adr/0013-authorization-details-narrow-to-tables.md)).
-  A token with an `authorization_details` claim is narrowed by its rows of type `oidc.detailsType`
-  (default `postgres`); a token without the claim gets read at most, and one from a client listed in
-  `oidc.requireDetailsClients` is refused, so an agent client can never fall back to its owner's
-  bindings. The connector asks for a `*` consent row (read, or write with `--write`). A connection with table intent lives at most until the token's
-  `exp`, not `maxConnectionAge`.
+- **Effective access** ([ADR 0016](docs/adr/0016-rar-rows-decide-database-access.md)) intersects, table
+  by table, the bindings (every matching binding added up) and the token's authorization details.
+  The issuer narrows the token (consent, client, run) before pgauth sees it.
+- **Scopes decide nothing** ([ADR 0015](docs/adr/0015-authorization-details-decide-not-scope.md)); pgauth ignores a token's `scope`.
+- **Authorization details** ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)). Rows of type
+  `oidc.detailsType` (default `postgres`) in the token's `authorization_details`. A token without the
+  claim is `[{"*": [read]}]`, `[]` grants nothing, and one from a client listed in
+  `oidc.requireDetailsClients` is refused without it, so an agent client can never fall back to its
+  owner's bindings. The connector asks for a `*` row (read, or write with `--write`).
 
   ```json
   [{"type":"postgres","locations":["<audience>"],"identifier":"*","actions":["read"]},
-   {"type":"postgres","locations":["<audience>"],"identifier":"cloudsql-main/order","actions":["read","write"]},
-   {"type":"postgres","locations":["<audience>"],"identifier":"cloudsql-main/order",
-    "tables":[{"name":"public.jobs","verbs":["update","select"]}]}]
+   {"type":"postgres","locations":["<audience>"],"identifier":"cloudsql-main/order/*","actions":["write"]},
+   {"type":"postgres","locations":["<audience>"],"identifier":"cloudsql-main/order/public/jobs","actions":["modify"]}]
   ```
 
-  `locations` must be exactly the audience; `identifier` is `*` or `<instance>/<db>`, and rows for the
-  database win over `*`. `actions` (read, write) cap the level; `tables` (`<schema>.<table>`, verbs
-  select, insert, update, delete) limit that database to those tables. Verbs above the bindings
-  or consent level of that database (its own row, else `*`) are dropped, and a database left with
-  nothing is refused, as is a token whose claim has an unknown field or a malformed row. The verb is
-  granted literally: `UPDATE … WHERE` also needs `select`; `insert` also gets `USAGE` on the table's
-  owned sequences (serial and identity columns). A table verb is refused unless the group the binding
-  would join already holds it (`<db>_read` for select, `<db>_write` otherwise, with `USAGE` on the
-  schema and, for insert, the sequences), so table intent never reaches a table the binding cannot; a view or any other relation that is not
-  a table is refused, and so is a table with row-level security (its policies name `<db>_read` /
-  `<db>_write`, not table groups). An issuer declaring `update` or `delete` should pair it with
-  `select` on the same table.
+  `locations` must be exactly the audience. `identifier` is `*`, `<instance>/<db>/*` or
+  `<instance>/<db>/<schema>/<table>` (segments `[A-Za-z0-9_$-]+`, the instance may hold `.`); the most
+  specific row wins. `actions` are `read`, `append`, `modify`, `remove` (`write` is all four; `modify`
+  and `remove` imply `read`; `[]` grants nothing there). Unknown or repeated keys, duplicate
+  identifiers, unknown, repeated or mixed-case actions and more than 64 rows refuse the token. The model is
+  the importable package `pkg/rar`, with golden vectors in `pkg/rar/testdata/vectors.json`.
+
+  On a database the result becomes group roles and table groups: the database joins `<db>_read`
+  (and `<db>_write` for all four actions) with only what every table named below it also keeps,
+  so `{db/*: write, db/public/secret: []}` gets no database group at all; each named table's
+  remaining privileges (read → `SELECT`, append → `INSERT`, modify → `UPDATE`, remove → `DELETE`) come
+  from table groups. `INSERT` also gets `USAGE` on the table's owned sequences. A table privilege is
+  refused unless the group the binding would join already holds it (`<db>_read` for select,
+  `<db>_write` otherwise), so a row never reaches a table the binding cannot; a view or any other
+  relation that is not a table is refused, and so is a table with row-level security (its policies
+  name `<db>_read` / `<db>_write`, not table groups). A connection with table grants lives at most
+  until the token's `exp`, not `maxConnectionAge`.
   Each verb on a table is a group role `pgauth_t_<hash16>` keyed by the table's OID (NOLOGIN, the verb,
   `USAGE` on the schema, `CONNECT` on the database) that pgauth creates and grants on first use and
   never drops; later connections only read the catalog, and a renamed or recreated table gets a new
-  group. A connection with table intent does not join `statsRole`.
+  group. Only a connection with a database group joins `statsRole`.
 - **Reloading.** pgauth rereads the directory every `rbac.reloadInterval` (10s) and loads a change
   only after two identical reads 100 ms apart, so a file being written is picked up once it is
   complete. A set with any error is rejected as a whole and the last valid set stays live; a file with
@@ -246,13 +249,13 @@ values; `require` encrypts without verifying the server certificate, `verify-ca`
   and `pgauth.selftest.runs` by `result` (`pass`, `fail`). A self-test role left by a crash is swept
   like any dead owner's role.
 - **HTTPS API** (`http.listen`, same certificate as Postgres; [ADR 0011](docs/adr/0011-serve-publishes-discovery-and-access.md)):
-  - `GET /.well-known/pgauth` → `{postgres, issuer, audience, cli_client_id, scopes: {read, write},
+  - `GET /.well-known/pgauth` → `{postgres, issuer, audience, cli_client_id,
     details_type, instances: [{name, databases}]}`, public, so a connector can set itself up from a host name.
   - `GET /v1/access` with `Authorization: Bearer <token>` → `[{instance, database, level}]`: every
     database the token reaches, after the bindings and its authorization details.
   - `GET /v1/tables?db=<instance>/<db>` with a bearer token → `[{schema, table, estimatedRows}]` from
     `pg_class.reltuples` (partitions summed; never-analyzed tables use the live-tuple count), only
-    tables `<db>_read` can select, and only the declared ones when the token has table intent; 403 when the token cannot read the database.
+    tables `<db>_read` can select, and only the ones with table grants when the token has no database group; 403 when the token cannot read the database.
 - **Audit:** every connection attempt writes one JSON log line and one OpenTelemetry span
   `pgauth.connect` with `sub`, `user`, `groups`, `client_id`, `instance`, `db`, `bindings`, `granted`
   (level from the bindings), `level` (after the authorization details), `tables` (`schema.table:verb` when
@@ -307,7 +310,7 @@ without it`, and `<env>/<instance>/<db>` never needs the API.
 
 1. `pgauth env add prod pgauth.example.com` reads the server's discovery
    (`https://<host>:8443/.well-known/pgauth`), pins its issuer and CLI client in `connect.yaml`, logs
-   you in through the browser and lists what you can reach. `--write` asks for write consent (and the write scope the issuer needs for it),
+   you in through the browser and lists what you can reach. `--write` asks for write consent (the login sends `resource` and the rows, no database scope),
    `--ca file` trusts a private CA, `--ide-port` adds an IDE port (below), `--no-login` skips the login. Adding an environment again with a
    different issuer is refused without `--force`.
 2. `pgauth connect`, or `pgauth service install` to run it at login (launchd on macOS, a systemd user

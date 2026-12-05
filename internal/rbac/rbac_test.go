@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+// level is what the bindings alone give who on instance/db.
+func (p *Policy) level(who Who, instance, db string) (Level, []string) {
+	rows, matched := p.Rows(who, instance, db)
+	return Granted(rows, instance, db), matched
+}
+
 var instances = Instances{"cloudsql-main": {"order", "assignment"}}
 
 const header = "apiVersion: pgauth.dev/v1alpha1\n"
@@ -26,8 +32,9 @@ func TestLint(t *testing.T) {
 		{"valid role, bindings to built-in and generated roles", header + `kind: PgRole
 metadata: {name: analyst}
 spec:
-  grants:
-    - {instance: cloudsql-main, database: "*", level: read}
+  rows:
+    - {identifier: cloudsql-main/order/*, actions: [read]}
+    - {identifier: cloudsql-main/assignment/*, actions: [read]}
 ---
 ` + header + `kind: PgRoleBinding
 metadata: {name: analysts}
@@ -68,7 +75,7 @@ spec: {roleRef: {kind: PgRole, name: pg-reader}, subjects: [{kind: User, name: b
 `, instances, []string{"a.yaml:6: duplicate PgRoleBinding x, first defined at a.yaml:1"}, nil},
 		{"role with a built-in name", header + `kind: PgRole
 metadata: {name: cloudsql-main.order.read}
-spec: {grants: [{instance: cloudsql-main, database: order, level: write}]}
+spec: {rows: [{identifier: cloudsql-main/order/*, actions: [write]}]}
 `, instances, []string{"a.yaml:1: PgRole cloudsql-main.order.read has the name of a built-in role"}, nil},
 		{"roleRef to a missing role", header + `kind: PgRoleBinding
 metadata: {name: x}
@@ -76,16 +83,9 @@ spec:
   roleRef: {kind: PgRole, name: cloudsql-main.billing.read}
   subjects: [{kind: User, name: a}]
 `, instances, []string{"a.yaml:5: roleRef cloudsql-main.billing.read names no PgRole"}, nil},
-		{"grants outside the config", header + `kind: PgRole
+		{"bad subject kind and missing rows", header + `kind: PgRole
 metadata: {name: x}
-spec:
-  grants:
-    - {instance: bidder, database: bids, level: read}
-    - {instance: cloudsql-main, database: billing, level: read}
-`, instances, []string{"a.yaml:6: instance bidder is not configured", "a.yaml:7: database cloudsql-main/billing is not configured"}, nil},
-		{"bad subject kind and level", header + `kind: PgRole
-metadata: {name: x}
-spec: {grants: [{instance: cloudsql-main, database: order, level: admin}]}
+spec: {grants: [{instance: cloudsql-main, database: order, level: read}]}
 ---
 ` + header + `kind: PgRoleBinding
 metadata: {name: y}
@@ -93,13 +93,31 @@ spec:
   roleRef: {kind: PgRole, name: x}
   subjects:
     - {kind: ServiceAccount, name: a}
-`, instances, []string{"a.yaml:4: spec.grants[].level must be read or write", "a.yaml:12: spec.subjects[].kind must be User or Group"}, nil},
+`, instances, []string{"a.yaml:4: unknown field spec.grants", "a.yaml:4: spec.rows is required", "a.yaml:12: spec.subjects[].kind must be User or Group"}, nil},
+		{"role written as rows", header + `kind: PgRole
+metadata: {name: jobs-writer}
+spec:
+  rows:
+    - {identifier: cloudsql-main/order/*, actions: [read]}
+    - {identifier: cloudsql-main/order/public/jobs, actions: [append, modify]}
+`, instances, nil, nil},
+		{"bad rows", header + `kind: PgRole
+metadata: {name: x}
+spec:
+  rows:
+    - {identifier: cloudsql-main/order/public/*, actions: [read]}
+    - {identifier: "*", actions: [select]}
+`, instances, []string{"a.yaml:6: spec.rows[]: bad identifier", "a.yaml:7: spec.rows[]: *: bad action"}, nil},
+		{"row outside the config", header + `kind: PgRole
+metadata: {name: x}
+spec: {rows: [{identifier: cloudsql-main/billing/*, actions: [read]}]}
+`, instances, []string{"a.yaml:1: row cloudsql-main/billing/* names a database that is not configured"}, nil},
 		{"empty file", "", instances, []string{"a.yaml:1: file has no PgRole or PgRoleBinding"}, nil},
 		{"file with only comments", "# bindings go here\n---\n", instances, []string{"a.yaml:1: file has no PgRole or PgRoleBinding"}, nil},
 		{"broken YAML", header + "kind: PgRole\nmetadata: {name: x\n", instances, []string{"a.yaml:2: yaml: line 2:"}, nil},
 		{"without a config, instances and generated roles are not checked", header + `kind: PgRole
 metadata: {name: x}
-spec: {grants: [{instance: bidder, database: bids, level: read}]}
+spec: {rows: [{identifier: bidder/bids/*, actions: [read]}]}
 ---
 ` + header + `kind: PgRoleBinding
 metadata: {name: y}
@@ -186,7 +204,7 @@ func TestReloadWaitsForFilesToSettle(t *testing.T) {
 	if err := store.Update(files); err != nil {
 		t.Fatal(err)
 	}
-	if l, _ := store.Policy().Access(Who{User: "second@example.com"}, "cloudsql-main", "order"); l != Read {
+	if l, _ := store.Policy().level(Who{User: "second@example.com"}, "cloudsql-main", "order"); l != Read {
 		t.Fatalf("level = %v, want read from the settled file", l)
 	}
 }
@@ -212,7 +230,7 @@ func TestLastValidWins(t *testing.T) {
 		if s.Policy() == nil {
 			return None
 		}
-		l, _ := s.Policy().Access(Who{User: "mari@example.com"}, "cloudsql-main", "order")
+		l, _ := s.Policy().level(Who{User: "mari@example.com"}, "cloudsql-main", "order")
 		return l
 	}
 	waitFor := func(what string, ok func() bool) {

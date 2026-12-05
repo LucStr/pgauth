@@ -5,7 +5,7 @@ Scoped access to Rapidata's Postgres databases: who may read or write which data
 ## Language
 
 **Database grant**:
-The right to read or write one Postgres database or a whole instance, written as a grant of a `PgRole`. Any account can be bound to one, not only staff.
+The right to act on one Postgres database or its tables, written as rows of a `PgRole`. Any account can be bound to one, not only staff.
 _Avoid_: permission, access right, ACL
 
 **Built-in role**:
@@ -16,24 +16,28 @@ _Avoid_: default role, system role
 A `PgRoleBinding` that gives one `PgRole`'s database grants to users and groups named in the token.
 _Avoid_: assignment, membership
 
-**Database scope**:
-The OAuth scope `postgres:read` or `postgres:write` the connector asks the issuer for, so it issues a token for the Postgres audience. pgauth decides nothing from it; authorization details do.
-_Avoid_: agent ceiling, agent limit
-
 **Database token**:
 A short-lived token for the Postgres audience that proves who the holder is (user and groups) and carries authorization details that narrow the role bindings; without them it reads at most.
 _Avoid_: JWT, access token, credential
 
 **Authorization details**:
-Rows in a database token that narrow access below the role bindings, never above: consent rows per database, and table intent for one run.
+Rows in a database token that narrow access below the role bindings, never above: consent rows, and table intent for one run.
 _Avoid_: RAR, permissions claim, token grants
 
+**Row**:
+One `{identifier, actions}` entry: actions (read, append, modify, remove) on `*`, a database wildcard or one table. Every level is a set of rows, and inside one the most specific identifier wins.
+_Avoid_: rule, permission, grant
+
+**Level**:
+One set of rows access is intersected over. pgauth intersects the bindings with the token; the issuer narrows the token by client, consent and run first.
+_Avoid_: layer, tier
+
 **Consent row**:
-An authorization detail a person chose for their agents: read or write on every database (`*`) or on one database. The row naming one database wins over `*`.
+A row a person chose for their agents, typically read or write on `*` or on one database.
 _Avoid_: override, database scope
 
 **Table intent**:
-The tables and verbs (select, insert, update, delete) a run declares for one database; with it, that database reaches only those tables.
+The table rows a run declares; a database it names that way reaches only those tables.
 _Avoid_: table scope, run scope, table grant
 
 **Table group**:

@@ -12,4 +12,5 @@ environments:
       issuer: https://auth.rabbitdata.ch/
       clientId: pgauth-cli
       resource: https://postgres.rabbitdata.ch
-      scope: openid offline_access postgres:read   # postgres:write (env add --write) if you hold a write grant
+      scope: openid offline_access groups email
+      authorizationDetails: '[{"type":"postgres","locations":["https://postgres.rabbitdata.ch"],"identifier":"*","actions":["read"]}]'   # "write" (env add --write) if you hold a write grant

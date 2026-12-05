@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/LucStr/pgauth/pkg/rar"
 )
 
 // Built-in role names; generated roles are "<instance>.<db>.read" and "<instance>.<db>.write".
@@ -45,17 +47,11 @@ func Compile(res *Resources, instances Instances) (*Policy, Errors) {
 		if r.Name != "" {
 			p.roles[r.Name] = r
 		}
-		if instances == nil {
-			continue
-		}
-		for _, g := range r.Grants {
-			dbs, ok := instances[g.Instance]
-			switch {
-			case g.Instance == "":
-			case !ok:
-				errs = append(errs, Error{g.Pos, fmt.Sprintf("instance %s is not configured", g.Instance)})
-			case g.Database != "*" && g.Database != "" && !slices.Contains(dbs, g.Database):
-				errs = append(errs, Error{g.Pos, fmt.Sprintf("database %s/%s is not configured", g.Instance, g.Database)})
+		for _, row := range r.Rows {
+			inst, rest, _ := strings.Cut(row.Identifier, "/")
+			db, _, _ := strings.Cut(rest, "/")
+			if instances != nil && row.Identifier != "*" && !slices.Contains(instances[inst], db) {
+				errs = append(errs, Error{r.Pos, fmt.Sprintf("row %s names a database that is not configured", row.Identifier)})
 			}
 		}
 	}
@@ -78,22 +74,25 @@ func Compile(res *Resources, instances Instances) (*Policy, Errors) {
 }
 
 func builtinRoles(instances Instances) []*Role {
-	admin := &Role{Name: AdminRole, Builtin: true}
-	reader := &Role{Name: ReaderRole, Builtin: true}
-	out := []*Role{admin, reader}
+	out := []*Role{
+		{Name: AdminRole, Builtin: true, Rows: []rar.Row{{Identifier: "*", Actions: rar.Write}}},
+		{Name: ReaderRole, Builtin: true, Rows: []rar.Row{{Identifier: "*", Actions: rar.Read}}},
+	}
 	names := make([]string, 0, len(instances))
 	for name := range instances {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, inst := range names {
-		admin.Grants = append(admin.Grants, Grant{Instance: inst, Database: "*", Level: Write})
-		reader.Grants = append(reader.Grants, Grant{Instance: inst, Database: "*", Level: Read})
 		for _, db := range instances[inst] {
-			for _, lv := range []Level{Read, Write} {
+			for _, lv := range []rar.Actions{rar.Read, rar.Write} {
+				level := Read
+				if lv == rar.Write {
+					level = Write
+				}
 				out = append(out, &Role{
-					Name:    fmt.Sprintf("%s.%s.%s", inst, db, lv),
-					Grants:  []Grant{{Instance: inst, Database: db, Level: lv}},
+					Name:    fmt.Sprintf("%s.%s.%s", inst, db, level),
+					Rows:    []rar.Row{{Identifier: inst + "/" + db + "/*", Actions: lv}},
 					Builtin: true,
 				})
 			}
@@ -110,31 +109,20 @@ type Who struct {
 	FoldUser bool
 }
 
-// Access returns the highest level any binding of who grants on instance/db, and the names of the
-// bindings that grant it.
-func (p *Policy) Access(who Who, instance, db string) (Level, []string) {
-	level := None
+// Rows returns the union of the rows of every binding of who that grants something on instance/db,
+// and the names of those bindings.
+func (p *Policy) Rows(who Who, instance, db string) ([]rar.Row, []string) {
+	var sets [][]rar.Row
 	var matched []string
 	for _, b := range p.bindings {
-		if !b.matches(who) {
-			continue
-		}
 		role := p.roles[b.RoleRef]
-		if role == nil {
+		if role == nil || !b.matches(who) || rar.Resolve(role.Rows).Database(instance+"/"+db).Empty() {
 			continue
 		}
-		granted := None
-		for _, g := range role.Grants {
-			if g.Instance == instance && (g.Database == "*" || g.Database == db) {
-				granted = max(granted, g.Level)
-			}
-		}
-		if granted > None {
-			matched = append(matched, b.Name)
-			level = max(level, granted)
-		}
+		sets = append(sets, role.Rows)
+		matched = append(matched, b.Name)
 	}
-	return level, matched
+	return rar.Union(sets...), matched
 }
 
 func (b *Binding) matches(who Who) bool {

@@ -2,17 +2,43 @@ package rbac
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
-	"github.com/LucStr/pgauth/internal/token"
+	"github.com/LucStr/pgauth/pkg/rar"
 )
 
-// Access is what one connection gets on a database: the whole database at Level when Tables is nil,
-// otherwise only Tables, with Level the highest any of their verbs needs.
+// Access is what one connection gets on a database: Level through the database's group roles, plus
+// Tables through table groups.
 type Access struct {
 	Level  Level
 	Tables []TableGrant
+}
+
+// Max is the highest level the connection reaches, through its groups or any table verb.
+func (a Access) Max() Level {
+	level := a.Level
+	for _, t := range a.Tables {
+		if t.Verb != "select" {
+			return Write
+		}
+		level = max(level, Read)
+	}
+	return level
+}
+
+// Granted is the highest level rows give anywhere on instance/db, before any narrowing or the
+// rounding of database grants: write when any action beyond read is left.
+func Granted(rows []rar.Row, instance, db string) Level {
+	level := None
+	for _, r := range rar.Resolve(rows).Database(instance + "/" + db) {
+		switch {
+		case r.Actions&^rar.Read != 0:
+			return Write
+		case r.Actions != 0:
+			level = Read
+		}
+	}
+	return level
 }
 
 // TableGrant is one verb (select, insert, update, delete) on one table.
@@ -20,67 +46,26 @@ type TableGrant struct{ Schema, Table, Verb string }
 
 func (t TableGrant) String() string { return t.Schema + "." + t.Table + ":" + t.Verb }
 
-func verbLevel(verb string) Level {
-	if verb == "select" {
-		return Read
-	}
-	return Write
-}
-
-// Effective narrows the bindings' level by the token's authorization details; a token without the
-// claim gets read at most. Rows naming instance/db win over "*"; table rows keep verbs within that level.
-func Effective(granted Level, details []token.Detail, instance, db string) (Access, error) {
-	level := granted
-	if details == nil || level == None {
-		return Access{Level: min(level, Read)}, nil
-	}
+// Effective intersects the levels (the bindings, then the token's authorization details) on
+// instance/db and maps the result to group roles and table grants.
+func Effective(levels [][]rar.Row, instance, db string) (Access, error) {
 	id := instance + "/" + db
-	exact, wildcard, hasExact, hasWildcard := None, None, false, false
-	var tables []TableGrant
-	for _, d := range details {
-		if d.Identifier != id && d.Identifier != "*" {
+	var out Access
+	for _, g := range rar.Compile(rar.Postgres, rar.Resolve(levels...).Database(id)) {
+		if g.Identifier == id+"/*" {
+			out.Level = Read
+			if g.Actions == rar.Write {
+				out.Level = Write
+			}
 			continue
 		}
-		for _, a := range d.Actions {
-			lv := Read
-			if a == "write" {
-				lv = Write
-			}
-			if d.Identifier == id {
-				exact, hasExact = max(exact, lv), true
-			} else {
-				wildcard, hasWildcard = max(wildcard, lv), true
-			}
-		}
-		for _, t := range d.Tables {
-			schema, table, _ := strings.Cut(t.Name, ".")
-			for _, v := range t.Verbs {
-				tables = append(tables, TableGrant{schema, table, v})
-			}
+		segs := strings.Split(g.Identifier, "/")
+		for _, p := range g.Privileges {
+			out.Tables = append(out.Tables, TableGrant{segs[2], segs[3], strings.ToLower(p)})
 		}
 	}
-	switch {
-	case hasExact:
-		level = min(level, exact)
-	case hasWildcard:
-		level = min(level, wildcard)
-	case len(tables) == 0:
-		return Access{}, fmt.Errorf("the token's authorization details grant nothing on %s", id)
-	}
-	if tables == nil {
-		return Access{Level: level}, nil
-	}
-	slices.SortFunc(tables, func(a, b TableGrant) int { return strings.Compare(a.String(), b.String()) })
-	tables = slices.Compact(tables)
-	out := Access{Tables: []TableGrant{}}
-	for _, t := range tables {
-		if lv := verbLevel(t.Verb); lv <= level {
-			out.Tables = append(out.Tables, t)
-			out.Level = max(out.Level, lv)
-		}
-	}
-	if len(out.Tables) == 0 {
-		return Access{}, fmt.Errorf("the token's table rights on %s exceed its %s access", id, level)
+	if out.Level == None && len(out.Tables) == 0 {
+		return Access{}, fmt.Errorf("nothing on %s is left once the bindings and the token's authorization details intersect (a database grant drops to what every table named below it keeps)", id)
 	}
 	return out, nil
 }
