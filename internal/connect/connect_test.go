@@ -151,7 +151,6 @@ func TestAddEnv(t *testing.T) {
 	disc := func(issuer string) *api.Discovery {
 		return &api.Discovery{
 			Postgres: "pgauth.example.com:5432", Issuer: issuer, Audience: "https://postgres.example.com", CLIClientID: "pgauth-cli",
-			Scopes: api.Scopes{Read: "postgres:read", Write: "postgres:write"},
 		}
 	}
 	tests := []struct {
@@ -162,17 +161,17 @@ func TestAddEnv(t *testing.T) {
 		wantScope string
 		err       string
 	}{
-		{"new environment, read", nil, "https://auth.example.com/", AddOptions{}, "openid offline_access postgres:read", ""},
-		{"new environment, write", nil, "https://auth.example.com/", AddOptions{Write: true}, "openid offline_access postgres:write", ""},
+		{"new environment, read", nil, "https://auth.example.com/", AddOptions{}, LoginScope, ""},
+		{"new environment, write", nil, "https://auth.example.com/", AddOptions{Write: true}, LoginScope, ""},
 		{"same issuer updates", &EnvConfig{Server: "old:5432", Token: TokenConfig{Login: "browser", Issuer: "https://auth.example.com/", ClientID: "x"}},
-			"https://auth.example.com/", AddOptions{}, "openid offline_access postgres:read", ""},
+			"https://auth.example.com/", AddOptions{}, LoginScope, ""},
 		{"changed issuer is refused", &EnvConfig{Server: "old:5432", Token: TokenConfig{Login: "browser", Issuer: "https://auth.example.com/", ClientID: "x"}},
 			"https://evil.example.com/", AddOptions{}, "", "pinned to issuer https://auth.example.com/"},
 		{"changed issuer with --force", &EnvConfig{Server: "old:5432", Token: TokenConfig{Login: "browser", Issuer: "https://auth.example.com/", ClientID: "x"}},
-			"https://new.example.com/", AddOptions{Force: true}, "openid offline_access postgres:read", ""},
+			"https://new.example.com/", AddOptions{Force: true}, LoginScope, ""},
 		{"file token is not replaced", &EnvConfig{Server: "old:5432", Token: TokenConfig{File: "/run/token.json"}},
 			"https://auth.example.com/", AddOptions{}, "", "reads its token from /run/token.json"},
-		{"--ide-port adds a listener", nil, "https://auth.example.com/", AddOptions{IDEPort: 15432}, "openid offline_access postgres:read", ""},
+		{"--ide-port adds a listener", nil, "https://auth.example.com/", AddOptions{IDEPort: 15432}, LoginScope, ""},
 		{"--ide-port taken by another env", nil, "https://auth.example.com/", AddOptions{IDEPort: 15433}, "", "port 15433 already serves environment test"},
 	}
 	for _, tt := range tests {

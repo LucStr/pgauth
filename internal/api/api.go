@@ -15,6 +15,7 @@ import (
 	"github.com/LucStr/pgauth/internal/config"
 	"github.com/LucStr/pgauth/internal/rbac"
 	"github.com/LucStr/pgauth/internal/token"
+	"github.com/LucStr/pgauth/pkg/rar"
 )
 
 // Discovery is the body of GET /.well-known/pgauth.
@@ -23,17 +24,10 @@ type Discovery struct {
 	Issuer      string     `json:"issuer"`
 	Audience    string     `json:"audience"`
 	CLIClientID string     `json:"cli_client_id"`
-	Scopes      Scopes     `json:"scopes"`
 	DetailsType string     `json:"details_type"`
 	Instances   []Instance `json:"instances"`
 	// AccessHelp says where to ask for access; empty when the server sets none.
 	AccessHelp string `json:"access_help,omitempty"`
-}
-
-// Scopes are what the connector asks the issuer for, so it issues a token for this audience; they decide no access.
-type Scopes struct {
-	Read  string `json:"read"`
-	Write string `json:"write"`
 }
 
 type Instance struct {
@@ -83,7 +77,6 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		Issuer:      s.cfg.OIDC.Issuer,
 		Audience:    s.cfg.OIDC.Audience,
 		CLIClientID: s.cfg.Discovery.CLIClientID,
-		Scopes:      Scopes{Read: s.cfg.OIDC.Scopes.Read, Write: s.cfg.OIDC.Scopes.Write},
 		DetailsType: s.cfg.OIDC.DetailsType,
 		AccessHelp:  s.cfg.AccessHelp,
 	}
@@ -125,8 +118,8 @@ func (s *Server) holder(w http.ResponseWriter, r *http.Request) func(instance, d
 	}
 	who := rbac.Who{User: claims.Username, Groups: claims.Groups, FoldUser: s.cfg.OIDC.FoldUsername()}
 	return func(instance, db string) (rbac.Access, error) {
-		granted, _ := policy.Access(who, instance, db)
-		return rbac.Effective(granted, claims.Details, instance, db)
+		bindings, _ := policy.Rows(who, instance, db)
+		return rbac.Effective([][]rar.Row{bindings, claims.Details}, instance, db)
 	}
 }
 
@@ -138,8 +131,8 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 	out := []Access{}
 	for _, in := range s.cfg.Instances {
 		for _, db := range in.Databases {
-			if a, err := access(in.Name, db); err == nil && a.Level > rbac.None {
-				out = append(out, Access{Instance: in.Name, Database: db, Level: a.Level.String()})
+			if a, err := access(in.Name, db); err == nil {
+				out = append(out, Access{Instance: in.Name, Database: db, Level: a.Max().String()})
 			}
 		}
 	}
@@ -162,9 +155,6 @@ func (s *Server) listTables(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, err := access(instance, db)
-	if err == nil && a.Level == rbac.None {
-		err = fmt.Errorf("no access to %s", id)
-	}
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -174,7 +164,7 @@ func (s *Server) listTables(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "list tables: "+err.Error())
 		return
 	}
-	if a.Tables != nil {
+	if a.Level == rbac.None {
 		tables = slices.DeleteFunc(tables, func(t Table) bool {
 			return !slices.ContainsFunc(a.Tables, func(g rbac.TableGrant) bool { return g.Schema == t.Schema && g.Table == t.Table })
 		})

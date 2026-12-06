@@ -14,7 +14,8 @@ environments:
       issuer: https://auth.example.com/
       clientId: pgauth-cli
       resource: https://postgres.example.com
-      scope: openid offline_access postgres:read
+      scope: openid offline_access groups email
+      authorizationDetails: '[{"type":"postgres","locations":["https://postgres.example.com"],"identifier":"*","actions":["read"]}]'
   ci:
     server: pgauth.example.com:5432
     token:                                        # re-read on every connection; no command is ever run
