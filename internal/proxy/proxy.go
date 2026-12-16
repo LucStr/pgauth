@@ -234,7 +234,7 @@ func (s *Server) startInstance(ctx context.Context, in *instance) (string, error
 	}
 	mgr := roles.NewManager(pool, roles.Options{
 		TempGroup: s.cfg.TempGroup, Prefix: s.cfg.RolePrefix, ConnectionLimit: s.cfg.RoleConnectionLimit,
-		MaxConnectionAge: time.Duration(s.cfg.MaxConnectionAge), Log: s.log,
+		MaxConnectionAge: time.Duration(s.cfg.MaxConnectionAge), Log: s.log.With("instance", in.cfg.Name),
 	})
 	if err := mgr.Start(ctx); err != nil {
 		pool.Close()

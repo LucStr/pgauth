@@ -152,7 +152,7 @@ func (m *Manager) Start(ctx context.Context) error {
 }
 
 // Stop releases the owner lock taken by Start; only before Run, which owns it after.
-func (m *Manager) Stop() { m.ownerConn.Release() }
+func (m *Manager) Stop() { m.releaseOwner(context.Background()) }
 
 // Nonce identifies this process in the names and comments of its roles.
 func (m *Manager) Nonce() string { return m.nonce }
@@ -386,18 +386,19 @@ func (m *Manager) ownerAlive(ctx context.Context, nonce string) (bool, error) {
 func (m *Manager) Run(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	defer m.releaseOwner(context.Background())
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
-		if err := m.ownerConn.Ping(ctx); err != nil {
-			m.ownerConn.Release()
-			if err := m.relock(ctx); err != nil {
-				m.opts.Log.Error("owner lock lost; skipping the sweep", "error", err)
-				continue
+		if err := m.ensureOwnerLock(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
 			}
+			m.opts.Log.Error("owner lock lost; skipping the sweep", "error", err)
+			continue
 		}
 		if n, err := m.Sweep(ctx); err != nil {
 			m.opts.Log.Error("sweep temporary roles", "error", err)
@@ -407,15 +408,40 @@ func (m *Manager) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
+func (m *Manager) releaseOwner(ctx context.Context) {
+	if m.ownerConn == nil {
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	_ = m.ownerConn.Conn().Close(closeCtx)
+	cancel()
+	m.ownerConn.Release()
+	m.ownerConn = nil
+}
+
+func (m *Manager) ensureOwnerLock(ctx context.Context) error {
+	if m.ownerConn != nil {
+		if err := m.ownerConn.Ping(ctx); err == nil {
+			return nil
+		}
+		m.releaseOwner(ctx)
+	}
+	return m.relock(ctx)
+}
+
 func (m *Manager) relock(ctx context.Context) error {
 	conn, err := m.pool.Acquire(ctx)
 	if err != nil {
 		return err
 	}
 	var ok bool
-	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, $2)", int32(lockClass), lockKey(m.nonce)).Scan(&ok); err != nil || !ok {
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, $2)", int32(lockClass), lockKey(m.nonce)).Scan(&ok); err != nil {
 		conn.Release()
-		return fmt.Errorf("owner lock taken: %v", err)
+		return err
+	}
+	if !ok {
+		conn.Release()
+		return errors.New("owner lock taken")
 	}
 	m.ownerConn = conn
 	return nil
