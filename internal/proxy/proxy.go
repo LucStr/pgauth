@@ -483,7 +483,10 @@ func (s *Server) connect(conn net.Conn, backend *pgproto3.Backend, startup *pgpr
 	if len(d.tables) > 0 && !claims.Expiry.IsZero() {
 		maxAge = min(maxAge, time.Until(claims.Expiry))
 	}
-	splice(conn, upstream.Conn, maxAge, s.stopping)
+	spliced := time.Now()
+	in2up, up2in, reason := splice(conn, upstream.Conn, maxAge, s.stopping)
+	s.log.InfoContext(ctx, "disconnect", "sub", a.sub, "user", a.user, "client_id", a.clientID, "instance", a.instance, "db", a.db,
+		"role", a.role, "reason", reason, "duration_ms", time.Since(spliced).Milliseconds(), "bytes_in", in2up, "bytes_out", up2in)
 }
 
 type decision struct {
@@ -744,25 +747,35 @@ func (s *Server) cancel(req *pgproto3.CancelRequest) {
 	_, _ = conn.Write(buf)
 }
 
-// splice copies bytes both ways until either side closes, maxAge passes or stop closes.
-func splice(client, upstream net.Conn, maxAge time.Duration, stop <-chan struct{}) {
-	done := make(chan struct{}, 2)
-	cp := func(dst, src net.Conn) {
-		_, _ = io.Copy(dst, src)
-		done <- struct{}{}
-	}
-	go cp(upstream, client)
-	go cp(client, upstream)
+// splice copies bytes both ways until either side closes, maxAge passes or stop closes, and says
+// how many bytes went each way and why it ended.
+func splice(client, upstream net.Conn, maxAge time.Duration, stop <-chan struct{}) (in, out int64, reason string) {
+	done := make(chan string, 2)
+	go func() {
+		in, _ = io.Copy(upstream, client)
+		done <- "client closed"
+	}()
+	go func() {
+		out, _ = io.Copy(client, upstream)
+		done <- "upstream closed"
+	}()
 	timer := time.NewTimer(maxAge)
 	defer timer.Stop()
+	pending := 2
 	select {
-	case <-done:
+	case reason = <-done:
+		pending--
 	case <-timer.C:
+		reason = "maxConnectionAge"
 	case <-stop:
+		reason = "shutdown"
 	}
 	client.Close()
 	upstream.Close()
-	<-done
+	for ; pending > 0; pending-- {
+		<-done
+	}
+	return in, out, reason
 }
 
 func fail(backend *pgproto3.Backend, code, msg string) {

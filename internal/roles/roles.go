@@ -115,6 +115,7 @@ type entry struct {
 	validUntil time.Time
 	password   string
 	exists     bool
+	selfTest   bool
 }
 
 func NewManager(pool *pgxpool.Pool, opts Options) *Manager {
@@ -226,7 +227,7 @@ func (m *Manager) releaseLocked(ctx context.Context, e *entry) {
 	}
 	m.mu.Unlock()
 	if last && e.exists {
-		_ = m.remove(ctx, e.name)
+		_ = m.remove(ctx, e.name, "last connection closed")
 		e.exists = false
 	}
 }
@@ -262,6 +263,9 @@ func (m *Manager) create(ctx context.Context, e *entry, spec Spec, validUntil ti
 		return err
 	}
 	e.validUntil = validUntil
+	if !e.selfTest {
+		m.opts.Log.Info("role created", "role", e.name, "sub", spec.Subject, "user", spec.Username, "client_id", spec.ClientID)
+	}
 	return nil
 }
 
@@ -283,8 +287,8 @@ func (m *Manager) refresh(ctx context.Context, e *entry, validUntil time.Time) e
 
 // remove takes a role's access away in an order it cannot undo: no new logins, no group rights,
 // no sessions, then DROP ROLE. A role that still cannot be dropped stays NOLOGIN without rights,
-// and is retried by the next sweep.
-func (m *Manager) remove(ctx context.Context, role string) error {
+// and is retried by the next sweep. A non-empty reason is logged with the drop.
+func (m *Manager) remove(ctx context.Context, role, reason string) error {
 	conn, err := m.pool.Acquire(ctx)
 	if err != nil {
 		return m.removeFailed(role, err)
@@ -320,6 +324,9 @@ func (m *Manager) remove(ctx context.Context, role string) error {
 	if _, err := conn.Exec(ctx, "DROP ROLE IF EXISTS "+ident); err != nil {
 		return m.removeFailed(role, err)
 	}
+	if reason != "" {
+		m.opts.Log.Info("role dropped", "role", role, "reason", reason)
+	}
 	return nil
 }
 
@@ -351,7 +358,10 @@ func (m *Manager) Sweep(ctx context.Context) (removed int, err error) {
 	for _, c := range cands {
 		var meta comment
 		_ = json.Unmarshal([]byte(c.Comment), &meta)
+		reason := "sweep: past the longest connection life"
 		switch {
+		case meta.Pod == "":
+			reason = "sweep: no owner"
 		case meta.Pod == m.nonce:
 			m.mu.Lock()
 			_, inUse := m.byName[c.Role]
@@ -359,13 +369,17 @@ func (m *Manager) Sweep(ctx context.Context) (removed int, err error) {
 			if inUse && time.Since(meta.Created) < maxLife {
 				continue
 			}
-		case meta.Pod != "" && time.Since(meta.Created) < maxLife:
+			if !inUse {
+				reason = "sweep: not in use"
+			}
+		case time.Since(meta.Created) < maxLife:
 			alive, err := m.ownerAlive(ctx, meta.Pod)
 			if err != nil || alive {
 				continue
 			}
+			reason = "sweep: owner gone"
 		}
-		if m.remove(ctx, c.Role) == nil {
+		if m.remove(ctx, c.Role, reason) == nil {
 			removed++
 		}
 	}
@@ -498,7 +512,7 @@ func (e *StepError) Unwrap() error { return e.Err }
 // SelfTest creates a temporary role in groups the way Acquire does, calls login with it and drops it.
 // The role is never handed out; one left by a crash is swept as its owner's.
 func (m *Manager) SelfTest(ctx context.Context, groups []string, login func(role, password string) error) error {
-	e := &entry{name: m.opts.Prefix + "_selftest_" + m.nonce + randomName(6), created: time.Now(), password: randomName(32)}
+	e := &entry{name: m.opts.Prefix + "_selftest_" + m.nonce + randomName(6), created: time.Now(), password: randomName(32), selfTest: true}
 	m.mu.Lock()
 	m.byName[e.name] = e
 	m.mu.Unlock()
@@ -517,7 +531,7 @@ func (m *Manager) SelfTest(ctx context.Context, groups []string, login func(role
 	}
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	if derr := m.remove(dctx, e.name); derr != nil && err == nil {
+	if derr := m.remove(dctx, e.name, ""); derr != nil && err == nil {
 		err = &StepError{Step: "drop temp role", Err: derr}
 	}
 	return err

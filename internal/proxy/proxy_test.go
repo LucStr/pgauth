@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -302,6 +303,7 @@ type auditLog struct {
 	lines     []map[string]any
 	otel      []map[string]any
 	readiness []map[string]any
+	lifecycle []map[string]any // disconnect, role created and role dropped lines
 }
 
 func (l *auditLog) Export(_ context.Context, records []sdklog.Record) error {
@@ -347,6 +349,8 @@ func (l *auditLog) Write(p []byte) (int, error) {
 		l.lines = append(l.lines, line)
 	case "instance ready", "instance not ready":
 		l.readiness = append(l.readiness, line)
+	case "disconnect", "role created", "role dropped":
+		l.lifecycle = append(l.lifecycle, line)
 	}
 	return len(p), nil
 }
@@ -800,7 +804,7 @@ func TestReleaseDropsRole(t *testing.T) {
 	c := claims{}
 
 	t.Run("last close drops the role", func(t *testing.T) {
-		addr, _, _, _ := startServer(t, nil)
+		addr, _, audit, _ := startServer(t, nil)
 		a, err := connect(ctx, addr, "cloudsql-main/order", c)
 		if err != nil {
 			t.Fatal(err)
@@ -820,6 +824,40 @@ func TestReleaseDropsRole(t *testing.T) {
 		}
 		b.Close(ctx)
 		waitGone(t)
+
+		role := strings.Fields(got[0])[0]
+		want := []string{
+			"role created " + role + " user-1234567890 " + defaultUser + " poseidon-session",
+			"disconnect " + role + " client closed", "disconnect " + role + " client closed",
+			"role dropped " + role + " last connection closed",
+		}
+		var lines []string
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			audit.mu.Lock()
+			lines = lines[:0]
+			for _, l := range audit.lifecycle {
+				line := fmt.Sprint(l["msg"], " ", l["role"])
+				switch l["msg"] {
+				case "role created":
+					line += fmt.Sprint(" ", l["sub"], " ", l["user"], " ", l["client_id"])
+				case "disconnect":
+					if _, ok := l["bytes_out"].(float64); !ok || l["bytes_in"].(float64) == 0 || l["user"] != defaultUser {
+						line += fmt.Sprint(" ", l["user"], " ", l["bytes_in"], " ", l["bytes_out"])
+					}
+					line += fmt.Sprint(" ", l["reason"])
+				case "role dropped":
+					line += fmt.Sprint(" ", l["reason"])
+				}
+				lines = append(lines, line)
+			}
+			audit.mu.Unlock()
+			if slices.Equal(lines, want) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("lifecycle lines\n got %q\nwant %q", lines, want)
 	})
 
 	t.Run("max connection age closes and drops", func(t *testing.T) {
