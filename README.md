@@ -260,6 +260,8 @@ values; `require` encrypts without verifying the server certificate, `verify-ca`
   `pgauth.connect` with `sub`, `user`, `groups`, `client_id`, `instance`, `db`, `bindings`, `granted`
   (level from the bindings), `level` (after the authorization details), `tables` (`schema.table:verb` when
   the token has table intent), `decision`, `reason`, `role` and duration. Query text is never recorded.
+  When the connection closes a `disconnect` line adds its `reason`, duration and `bytes_in`/`bytes_out`;
+  each temporary role logs `role created` (with `sub`, `user`, `client_id`) and `role dropped` (with `reason`).
 - **Telemetry:** when the standard `OTEL_EXPORTER_OTLP_*` variables are set, spans, metrics and logs
   go out over OTLP with `service.name=pgauth`; `OTEL_LOGS_EXPORTER=none` (or `_TRACES_` / `_METRICS_`)
   switches one signal off. Every log line still goes to stdout as JSON as well, and the connect record

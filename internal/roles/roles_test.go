@@ -139,7 +139,12 @@ func TestEnsureOwnerLock(t *testing.T) {
 				}
 			}
 
-			if err := mgr.ensureOwnerLock(ctx); err != nil {
+			// Postgres frees a closed session's advisory locks after Close returns.
+			err := mgr.ensureOwnerLock(ctx)
+			for deadline := time.Now().Add(2 * time.Second); err != nil && time.Now().Before(deadline); err = mgr.ensureOwnerLock(ctx) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err != nil {
 				t.Fatalf("expected relock to succeed: %v", err)
 			}
 			if mgr.ownerConn == nil {

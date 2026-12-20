@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.11.0
+
+- Audit: every spliced connection writes a `disconnect` line when it closes (`sub`, `user`, `client_id`, `instance`, `db`, `role`, `reason`, `duration_ms`, `bytes_in`, `bytes_out`), and each temporary role a `role created` line (`role`, `sub`, `user`, `client_id`) and a `role dropped` line (`role`, `reason`: `last connection closed` or `sweep: …`). Self-test roles are not logged.
+
 ## v0.10.0
 
 Breaking: one row shape on every level, no old shapes accepted.
