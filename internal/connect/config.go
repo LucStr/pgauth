@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/LucStr/pgauth/internal/api"
+	"github.com/LucStr/pgauth/internal/config"
 )
 
 // File is connect.yaml.
@@ -132,6 +133,8 @@ func (f *File) Validate() error {
 		case t.Login == "browser":
 			if t.Issuer == "" || t.ClientID == "" {
 				errs = append(errs, fmt.Errorf("environment %s: a browser login needs issuer and clientId", name))
+			} else if err := config.CheckIssuerURL(t.Issuer); err != nil {
+				errs = append(errs, fmt.Errorf("environment %s: token.issuer: %w", name, err))
 			}
 		case t.Login != "":
 			errs = append(errs, fmt.Errorf("environment %s: token.login must be browser, got %s", name, t.Login))
@@ -190,6 +193,9 @@ func AddEnv(f *File, name, apiURL string, d *api.Discovery, o AddOptions) error 
 	}
 	if d.CLIClientID == "" || d.Issuer == "" || d.Postgres == "" {
 		return errors.New("the server's discovery has no cli_client_id, issuer or postgres address")
+	}
+	if err := config.CheckIssuerURL(d.Issuer); err != nil {
+		return fmt.Errorf("the server's discovery: issuer: %w", err)
 	}
 	if old := f.Environments[name]; old != nil && !o.Force {
 		switch {
