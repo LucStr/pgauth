@@ -12,7 +12,7 @@ tls:
   keyFile: /etc/pgauth/tls/tls.key
 
 oidc:
-  issuer: https://auth.example.com
+  issuer: https://auth.example.com   # https; plain http only on a loopback address
   audience: https://postgres.example.com
   usernameClaim: email               # default; matched by `kind: User` subjects
   usernameCaseInsensitive: true      # default; User subjects match the username ignoring case
