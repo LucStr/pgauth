@@ -11,7 +11,7 @@
 - Breaking for issuers on plain http: the issuer, its login and token addresses and its key set must use `https://`, except on a loopback address. Before upgrading check serve's `oidc.issuer`, the `jwks_uri` the issuer publishes, and `token.issuer` in `connect.yaml`, where one such environment stops them all.
 - Fix: the connector refuses a discovery document of another issuer, and a token request follows no redirect.
 - Fix: serve gives up on a silent issuer after 15 s and asks again, instead of waiting forever at the start or when a token needs the issuer's keys.
-- Fix: `pgauth service install` restarts a service that already runs, which cuts its open connections after 5 s on Linux, and `service uninstall` reports a service it cannot stop instead of removing its file.
+- Fix: `pgauth service install` restarts a service that already runs, which cuts its open connections after 5 s on Linux, and `service uninstall` reports a service it cannot stop instead of removing its file. If an earlier uninstall left the service running, run `service install`, then `service uninstall`.
 
 ## v0.11.0
 

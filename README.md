@@ -336,7 +336,7 @@ a usable refresh token, and without an unlocked keychain keeps it in memory unti
 other commands there warn that their login ends when they exit) or from a file that something else keeps fresh (`token: {file, field,
 statusFile}`, re-read on every connection). The connector never runs a command
 ([ADR 0009](docs/adr/0009-tokens-from-login-or-file.md)). A missing, unreadable or expired token file
-fails only that connection, with `FATAL 28000` carrying the status file's text (or the path); the next
+fails only that connection (a stored login that cannot be refreshed right now: `FATAL 08001`), with `FATAL 28000` carrying the status file's text (or the path); the next
 connection reads the file again. A database without a binding fails with serve's own text, passed through unchanged:
 `no access to cloudsql-main/payment for luca@example.com: no binding grants it. <accessHelp>`, where
 the server's `accessHelp` says where to ask for access. `pgauth ls` shows the same help when nothing is
