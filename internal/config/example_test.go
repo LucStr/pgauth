@@ -23,6 +23,8 @@ func TestIssuerNeedsHTTPS(t *testing.T) {
 		"http://[::1]:5000":         "",
 		"http://localhost:5000/":    "",
 		"http://auth.example.com/":  "oidc.issuer: http://auth.example.com must use https",
+		"http://LocalHost:5000/":    "",
+		"https://:443":              "oidc.issuer: must be an https:// URL",
 		"auth.example.com":          "oidc.issuer: must be an https:// URL",
 		"":                          "oidc.issuer is required",
 	} {
