@@ -61,6 +61,30 @@ func (s Spec) short() string {
 	return b.String()
 }
 
+// maxIdentifier is Postgres's NAMEDATALEN-1; a longer name is cut without an error.
+const maxIdentifier = 63
+
+// maxPerson caps the readable part of a role name.
+const maxPerson = 24
+
+// person is the part of username before its first '@' as lowercase [a-z0-9_], at most limit long. It never starts
+// or ends with '_', so a role name built from it cannot look like a self-test role.
+func person(username string, limit int) string {
+	local, _, _ := strings.Cut(strings.ToLower(username), "@")
+	words := strings.FieldsFunc(local, func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') })
+	s := strings.Join(words, "_")
+	return strings.TrimRight(s[:min(len(s), max(limit, 0))], "_")
+}
+
+// roleName is <prefix><person>_<sub8>_<nonce><rand6>, without the person when the username gives none.
+func (m *Manager) roleName(s Spec) string {
+	id := s.short() + "_" + m.nonce + randomName(6)
+	if p := person(s.Username, min(maxPerson, maxIdentifier-len(m.opts.Prefix)-len(id)-1)); p != "" {
+		id = p + "_" + id
+	}
+	return m.opts.Prefix + id
+}
+
 type comment struct {
 	Subject  string    `json:"sub"`
 	Username string    `json:"user,omitempty"`
@@ -173,7 +197,7 @@ func (m *Manager) Acquire(ctx context.Context, spec Spec, login func(role, passw
 	m.mu.Lock()
 	e := m.current[key]
 	if e == nil || e.refs >= m.opts.ConnectionLimit || time.Since(e.created) > m.opts.MaxConnectionAge/2 {
-		e = &entry{name: m.opts.Prefix + spec.short() + "_" + m.nonce + randomName(6), key: key, created: time.Now(), password: randomName(32)}
+		e = &entry{name: m.roleName(spec), key: key, created: time.Now(), password: randomName(32)}
 		m.current[key] = e
 		m.byName[e.name] = e
 	}
