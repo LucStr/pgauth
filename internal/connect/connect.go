@@ -74,7 +74,9 @@ type Connector struct {
 	// saved is the refresh token Store holds as far as this process knows. unsaved is a newer one that
 	// Store refused, so this is its only copy.
 	saved, unsaved string
-	storeWarned    bool
+	// known is false until saved was read from or written to Store.
+	known       bool
+	storeWarned bool
 }
 
 // accessMargin is how long a cached access token must still be valid; pgauth checks it only at connect.
@@ -117,33 +119,37 @@ func (c *Connector) Login(ctx context.Context) error {
 	return c.browserLogin(ctx)
 }
 
+// ErrRefreshUnavailable means the stored login could not be refreshed for now; a later try may work.
+var ErrRefreshUnavailable = errors.New("the stored login cannot be refreshed right now")
+
 // Token returns a database token valid for at least accessMargin, refreshing or logging in as needed.
 func (c *Connector) Token(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.access != "" && time.Until(c.accessExp) > accessMargin {
+		return c.access, nil
+	}
 	// Another round follows when another process changed the stored token during a refresh.
 	for range 3 {
 		c.observe()
-		if c.access != "" && time.Until(c.accessExp) > accessMargin {
-			return c.access, nil
-		}
 		refreshToken := cmp.Or(c.unsaved, c.saved)
 		if refreshToken == "" {
 			break
 		}
-		if err := c.discover(ctx); err != nil {
-			return "", err
+		var tok *tokenResponse
+		err := c.discover(ctx)
+		if err == nil {
+			tok, err = c.refresh(ctx, c.disc, refreshToken)
 		}
-		tok, err := c.refresh(ctx, c.disc, refreshToken)
 		if errors.Is(err, errInvalidGrant) {
 			if c.observe() {
 				continue
 			}
-			c.log.Info("the stored login is no longer valid", "error", err)
+			c.log.Info("the stored login is no longer valid", "env", c.opts.Env, "error", err)
 			break
 		}
 		if err != nil {
-			return "", fmt.Errorf("the stored login cannot be refreshed right now: %w", err)
+			return "", fmt.Errorf("%w: %w; if this persists, run `pgauth env login <env>`", ErrRefreshUnavailable, err)
 		}
 		if !c.observe() {
 			c.keep(tok)
@@ -160,7 +166,17 @@ func (c *Connector) Token(ctx context.Context) (string, error) {
 // out. A change drops this process's tokens. A keychain that cannot be read says nothing.
 func (c *Connector) observe() (changed bool) {
 	stored, err := c.opts.Store.Get(c.storeKey())
-	if err != nil && !errors.Is(err, keyring.ErrNotFound) || stored == c.saved {
+	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return false
+	}
+	first := !c.known
+	c.known = true
+	if first && c.unsaved != "" {
+		// The store could not be read before the login that unsaved is from, which is the newer one.
+		c.saved = stored
+		return false
+	}
+	if stored == c.saved {
 		return false
 	}
 	c.access, c.saved, c.unsaved = "", stored, ""
@@ -169,7 +185,7 @@ func (c *Connector) observe() (changed bool) {
 
 // keep takes tok over. When saving fails, saved stays what Store held, so that a change there is still seen.
 func (c *Connector) keep(tok *tokenResponse) {
-	c.access, c.accessExp = tok.AccessToken, time.Now().Add(time.Duration(tok.ExpiresIn)*time.Second)
+	c.access, c.accessExp = tok.AccessToken, accessExpiry(tok, time.Now())
 	if tok.RefreshToken == "" {
 		return
 	}
@@ -185,7 +201,7 @@ func (c *Connector) keep(tok *tokenResponse) {
 		}
 		return
 	}
-	c.saved, c.unsaved = tok.RefreshToken, ""
+	c.saved, c.unsaved, c.known = tok.RefreshToken, "", true
 }
 
 func (c *Connector) browserLogin(ctx context.Context) error {
@@ -219,6 +235,20 @@ func (c *Connector) discover(ctx context.Context) error {
 	}
 	c.disc = d
 	return nil
+}
+
+// unknownLifetime is assumed for an access token whose response and claims name no expiry.
+const unknownLifetime = time.Minute
+
+// accessExpiry is from expires_in, else from the access token's exp claim, else unknownLifetime from now.
+func accessExpiry(tok *tokenResponse, now time.Time) time.Time {
+	if tok.ExpiresIn > 0 {
+		return now.Add(time.Duration(tok.ExpiresIn) * time.Second)
+	}
+	if exp, err := expiry(tok.AccessToken); err == nil && !exp.IsZero() {
+		return exp
+	}
+	return now.Add(unknownLifetime)
 }
 
 // Listener is one extra local address. In the environments format it names an Env, and names on
