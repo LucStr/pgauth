@@ -174,9 +174,10 @@ func (c *Connector) observe() (changed bool) {
 	}
 	first := !c.known
 	c.known = true
-	if first && c.unsaved != "" {
-		// The store could not be read before the login that unsaved is from, which is the newer one.
+	if first && c.access != "" {
+		// A login was made before the store could be read; it is the newer one, so it goes there now.
 		c.saved = stored
+		_ = c.save(c.unsaved) // unsaved stays in memory; the next refresh tries again
 		return false
 	}
 	if stored == c.saved {
@@ -186,14 +187,25 @@ func (c *Connector) observe() (changed bool) {
 	return true
 }
 
-// keep takes tok over. When saving fails, saved stays what Store held, so that a change there is still seen.
+// keep takes over tok, the answer to a refresh; an issuer may leave the refresh token as it was.
 func (c *Connector) keep(tok *tokenResponse) {
 	c.access, c.accessExp = tok.AccessToken, accessExpiry(tok, time.Now())
-	if tok.RefreshToken == "" {
-		return
+	if refreshToken := cmp.Or(tok.RefreshToken, c.unsaved); refreshToken != "" {
+		_ = c.save(refreshToken) // save warns, and the token stays in memory
 	}
-	if err := c.opts.Store.Set(c.storeKey(), tok.RefreshToken); err != nil {
-		c.unsaved = tok.RefreshToken
+}
+
+// save puts the refresh token into Store; "" forgets the one there. When that fails, saved stays what
+// Store held, so that a change there is still seen.
+func (c *Connector) save(refreshToken string) error {
+	if refreshToken == "" {
+		if c.saved != "" {
+			if err := c.opts.Store.Delete(c.storeKey()); err != nil {
+				return err
+			}
+		}
+	} else if err := c.opts.Store.Set(c.storeKey(), refreshToken); err != nil {
+		c.unsaved = refreshToken
 		if !c.storeWarned {
 			c.storeWarned = true
 			msg := "no unlocked keychain; token kept in memory only and lost when this command exits; `pgauth connect` logs in itself"
@@ -202,9 +214,12 @@ func (c *Connector) keep(tok *tokenResponse) {
 			}
 			c.log.Warn(msg, "env", c.opts.Env, "error", err)
 		}
-		return
+		return err
+	} else {
+		c.known = true
 	}
-	c.saved, c.unsaved, c.known = tok.RefreshToken, "", true
+	c.saved, c.unsaved = refreshToken, ""
+	return nil
 }
 
 func (c *Connector) browserLogin(ctx context.Context) error {
@@ -217,12 +232,9 @@ func (c *Connector) browserLogin(ctx context.Context) error {
 	}
 	if tok.RefreshToken == "" {
 		// The stored token is the previous login's and would bring it back.
-		if c.saved != "" {
-			if err := c.opts.Store.Delete(c.storeKey()); err != nil {
-				return fmt.Errorf("cannot forget the previous login: %w", err)
-			}
+		if err := c.save(""); err != nil {
+			return fmt.Errorf("cannot forget the previous login: %w", err)
 		}
-		c.saved, c.unsaved = "", ""
 	}
 	c.keep(tok)
 	return nil

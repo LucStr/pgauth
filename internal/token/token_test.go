@@ -2,9 +2,6 @@ package token
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,8 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/go-jose/go-jose/v4"
 
 	"github.com/LucStr/pgauth/internal/config"
 )
@@ -25,7 +20,6 @@ func TestStartRetriesSilentIssuer(t *testing.T) {
 	discoverTimeout = 200 * time.Millisecond
 	defer func() { discoverTimeout = previous }()
 	for _, silent := range []string{"/.well-known/openid-configuration", "/jwks"} {
-		key, _ := rsa.GenerateKey(rand.Reader, 2048)
 		var asked atomic.Int32
 		var srv *httptest.Server
 		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -34,16 +28,15 @@ func TestStartRetriesSilentIssuer(t *testing.T) {
 				return
 			}
 			if r.URL.Path == "/jwks" {
-				_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "k1", Algorithm: "RS256", Use: "sig"}}})
-				return
+				return // serve only checks the status
 			}
 			fmt.Fprintf(w, `{"issuer":%q,"jwks_uri":%q}`, srv.URL, srv.URL+"/jwks")
 		}))
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		v := NewVerifier(config.OIDC{Issuer: srv.URL, Audience: "aud", UsernameClaim: "email"})
 		v.Start(ctx, slog.New(slog.DiscardHandler))
-		if !v.Ready() {
-			t.Errorf("%s was silent once: not ready", silent)
+		if !v.Ready() || asked.Load() != 2 {
+			t.Errorf("%s was silent once: ready %v after %d requests", silent, v.Ready(), asked.Load())
 		}
 		cancel()
 		srv.CloseClientConnections()

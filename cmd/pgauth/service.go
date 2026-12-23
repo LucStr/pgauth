@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const serviceLabel = "dev.pgauth.connect"
@@ -90,15 +91,29 @@ func serviceCmd(args []string) error {
 	return nil
 }
 
-// stopAgent stops a launchd agent; one that is not loaded is no failure.
+// stopAgent stops a launchd agent and waits until it is gone; one that is not loaded is no failure.
 func stopAgent(agent string) error {
-	if err := run("launchctl", "print", agent); err != nil {
-		if strings.Contains(err.Error(), "Could not find service") {
-			return nil
+	loaded := func() (bool, error) {
+		err := run("launchctl", "print", agent)
+		if err != nil && strings.Contains(err.Error(), "Could not find service") {
+			return false, nil
 		}
+		return true, err
+	}
+	if on, err := loaded(); err != nil || !on {
 		return err
 	}
-	return run("launchctl", "bootout", agent)
+	// connect ends only after its open connections; bootout then answers before it is gone.
+	if err := run("launchctl", "bootout", agent); err != nil && !strings.Contains(err.Error(), "in progress") {
+		return err
+	}
+	for range 60 {
+		if on, err := loaded(); err != nil || !on {
+			return err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return fmt.Errorf("%s is still stopping; try again", agent)
 }
 
 func launchdPlist(exe, cfg, logFile string) string {
@@ -127,6 +142,7 @@ Description=pgauth connect: local Postgres access through pgauth
 [Service]
 ExecStart=` + strconv.Quote(exe) + ` connect --config ` + strconv.Quote(cfg) + `
 Restart=on-failure
+TimeoutStopSec=5
 
 [Install]
 WantedBy=default.target
