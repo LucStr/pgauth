@@ -465,7 +465,7 @@ spec:
 		{"union of bindings takes the highest level", claims{groups: admin, details: writeConsent()}, readers + mariOrderWrite, "cloudsql-main/order", "UPDATE items SET id = id", true, true, ""},
 		{"custom role rows read each database they name", claims{user: "bo@example.com", groups: []string{"analysts"}}, analysts, "cloudsql-main/assignment", "SELECT count(*) FROM items", true, true, ""},
 		{"a binding excluding one table still serves a token for another", claims{details: details(detail("cloudsql-main/order/public/jobs", "read"))}, noItems, "cloudsql-main/order", "SELECT count(*) FROM jobs", true, true, "read/read"},
-		{"other group matches nothing", claims{user: "bo@example.com", groups: []string{"interns"}}, admins + analysts, "cloudsql-main/order", "", false, false, ""},
+		{"other group matches nothing", claims{user: "bo@example.com", groups: []string{"interns"}}, analysts + admins, "cloudsql-main/order", "", false, false, ""},
 		{"pgauth-cli client is allowed", claims{client: "pgauth-cli"}, mariOrderRead, "cloudsql-main/order", "SELECT 1", true, true, ""},
 		{"client outside the allowlist", claims{client: "other-app"}, mariOrderRead, "cloudsql-main/order", "", false, false, ""},
 		{"expired token", claims{expired: true}, mariOrderRead, "cloudsql-main/order", "", false, false, ""},
