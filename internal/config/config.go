@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -220,6 +222,9 @@ func (c *Config) Validate() error {
 	req(c.TLS.CertFile, "tls.certFile")
 	req(c.TLS.KeyFile, "tls.keyFile")
 	req(c.OIDC.Issuer, "oidc.issuer")
+	if err := CheckIssuerURL(c.OIDC.Issuer); err != nil && c.OIDC.Issuer != "" {
+		errs = append(errs, fmt.Errorf("oidc.issuer: %w", err))
+	}
 	req(c.OIDC.Audience, "oidc.audience")
 	req(c.RBAC.Dir, "rbac.dir")
 	if c.SelfTestInterval < 0 {
@@ -268,6 +273,19 @@ func (c *Config) GroupRole(level, db string) string {
 
 func (o OIDC) FoldUsername() bool {
 	return o.UsernameCaseInsensitive == nil || *o.UsernameCaseInsensitive
+}
+
+// CheckIssuerURL wants https for an address of the token issuer; plain http only on this machine.
+func CheckIssuerURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return errors.New("must be an https:// URL")
+	}
+	ip := net.ParseIP(u.Hostname())
+	if u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()) {
+		return nil
+	}
+	return fmt.Errorf("%s://%s must use https", u.Scheme, u.Host)
 }
 
 // Databases maps every instance to the databases pgauth serves on it.

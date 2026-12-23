@@ -54,7 +54,12 @@ func (v *Verifier) Start(ctx context.Context, log *slog.Logger) {
 	}
 }
 
+// discoverTimeout bounds one attempt, so an issuer that accepts and never answers is asked again.
+var discoverTimeout = 15 * time.Second
+
 func (v *Verifier) discover(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
+	defer cancel()
 	provider, err := oidc.NewProvider(ctx, v.cfg.Issuer)
 	if err != nil {
 		return err
@@ -64,6 +69,9 @@ func (v *Verifier) discover(ctx context.Context) error {
 	}
 	if err := provider.Claims(&meta); err != nil {
 		return err
+	}
+	if err := config.CheckIssuerURL(meta.JWKSURL); err != nil {
+		return fmt.Errorf("jwks_uri: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, meta.JWKSURL, nil)
 	if err != nil {
