@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Temporary roles name their person: `pgauth_<person>_<sub8>_<nonce><rand6>`, for example `pgauth_mari_1b9d6bcd_k3v7qpm2xw4c`, where `<person>` is the user name before the `@`. Without a usable user name the old shape `pgauth_<sub8>_<nonce><rand6>` stays. Anything that parses the role name after `rolePrefix` needs to expect the extra part.
+
 ## v0.11.0
 
 - Audit: every spliced connection writes a `disconnect` line when it closes (`sub`, `user`, `client_id`, `instance`, `db`, `role`, `reason`, `duration_ms`, `bytes_in`, `bytes_out`), and each temporary role a `role created` line (`role`, `sub`, `user`, `client_id`) and a `role dropped` line (`role`, `reason`: `last connection closed` or `sweep: …`). Self-test roles are not logged.

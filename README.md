@@ -33,8 +33,11 @@ psql "host=pgauth.example.com dbname=main/orders sslmode=verify-full" # password
    [Access model](#access-model)), and the level picks the group roles: read
    joins `<db>_read`, write joins `<db>_read` and `<db>_write` (`groupRoles`); rows naming tables
    join table groups. No access means no connection.
-5. pgauth creates or reuses the temporary role `pgauth_<sub8>_<hash6>`, where `hash6` covers the
-   subject, client, database, level and group roles. The role is a member of those group roles, of
+5. pgauth creates or reuses the temporary role `pgauth_<person>_<sub8>_<nonce><rand6>`, one per
+   subject, client and group roles. `<person>` is the user name before the `@` (lowercase, other
+   characters as `_`, at most 24) and `<sub8>` the start of the subject; both stay the same across a
+   person's roles, so drop the last 13 characters to group `pg_stat_activity` or query logs by person.
+   The name is a label: the comment holds the exact user. The role is a member of those group roles, of
    `pgauth_temp` and, when the instance sets `statsRole`, of that role, carries `COMMENT ON ROLE` with the full subject, user, client and creation time, and
    has a password only pgauth knows, `CONNECTION LIMIT roleConnectionLimit` (20) and `VALID UNTIL` the
    token's expiry plus 5 minutes, which only caps new logins
