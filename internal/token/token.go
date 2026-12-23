@@ -54,13 +54,13 @@ func (v *Verifier) Start(ctx context.Context, log *slog.Logger) {
 	}
 }
 
-// discoverTimeout bounds one attempt, so an issuer that accepts and never answers is asked again.
+// discoverTimeout bounds each request, so an issuer that accepts and never answers is asked again.
 var discoverTimeout = 15 * time.Second
 
 func (v *Verifier) discover(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
-	defer cancel()
-	provider, err := oidc.NewProvider(ctx, v.cfg.Issuer)
+	// The provider keeps the client for the keys it fetches later, when a token needs them.
+	client := &http.Client{Timeout: discoverTimeout}
+	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, client), v.cfg.Issuer)
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func (v *Verifier) discover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
