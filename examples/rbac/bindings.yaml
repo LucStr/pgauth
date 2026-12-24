@@ -1,4 +1,4 @@
-# Who may use which database on Rapidata test. Roles come built in: pg-admin, pg-reader and
+# Who may use which database. Roles come built in: pg-admin, pg-reader and
 # <instance>.<db>.read|write for every database in the serve config's instances.
 apiVersion: pgauth.dev/v1alpha1
 kind: PgRoleBinding
@@ -16,4 +16,4 @@ metadata:
 spec:
   roleRef: {kind: PgRole, name: cloudsql-main.order.read}
   subjects:
-    - {kind: User, name: mari@rapidata.ai}
+    - {kind: User, name: mari@example.com}

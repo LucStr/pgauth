@@ -257,7 +257,7 @@ func newTestServer(t *testing.T, mutate func(*config.Config), before func(*Serve
 		TLS: config.TLS{CertFile: shared.certFile, KeyFile: shared.keyFile},
 		OIDC: config.OIDC{
 			Issuer: shared.issuer.srv.URL, Audience: audience,
-			AllowedClients: []string{"poseidon-session", "pgauth-cli"},
+			AllowedClients: []string{"agent-session", "pgauth-cli"},
 		},
 		AccessHelp: "Ask in #data-access for a binding.",
 		RBAC:       config.RBAC{Dir: "unused-in-tests"},
@@ -586,8 +586,8 @@ func writeConsent() []map[string]any { return details(detail("*", "write")) }
 
 func TestAuthorizationDetails(t *testing.T) {
 	addr, store, audit, _ := startServer(t, func(cfg *config.Config) {
-		cfg.OIDC.AllowedClients = append(cfg.OIDC.AllowedClients, "poseidon-run")
-		cfg.OIDC.RequireDetailsClients = []string{"poseidon-run"}
+		cfg.OIDC.AllowedClients = append(cfg.OIDC.AllowedClients, "agent-run")
+		cfg.OIDC.RequireDetailsClients = []string{"agent-run"}
 	})
 	if err := store.Update([]rbac.File{{Name: "row.yaml", Data: []byte(adminBinding)}}); err != nil {
 		t.Fatal(err)
@@ -623,8 +623,8 @@ func TestAuthorizationDetails(t *testing.T) {
 		{"table group made for audit", claims{details: details(detail("cloudsql-main/order/public/audit", "read"))}, "SELECT count(*) FROM audit", true, true, "", "SET ROLE order_service; CREATE TABLE audit (id int)"},
 		{"a renamed table keeps its group away from the new one", claims{details: details(detail("cloudsql-main/order/public/audit", "read"))}, "SELECT count(*) FROM audit_old", true, false, "",
 			"SET ROLE order_service; ALTER TABLE audit RENAME TO audit_old; CREATE TABLE audit (id int)"},
-		{"a required-details client without the claim is refused", claims{client: "poseidon-run", scope: "postgres:write"}, "", false, false, "", ""},
-		{"a required-details client with the claim connects", claims{client: "poseidon-run", details: details(detail("*", "read"))}, "SELECT 1", true, true, "", ""},
+		{"a required-details client without the claim is refused", claims{client: "agent-run", scope: "postgres:write"}, "", false, false, "", ""},
+		{"a required-details client with the claim connects", claims{client: "agent-run", details: details(detail("*", "read"))}, "SELECT 1", true, true, "", ""},
 		{"table intent ends at the token's exp", claims{ttl: 2 * time.Second, details: details(detail("cloudsql-main/order/public/items", "read"))}, "SELECT pg_sleep(4)", true, false, "", ""},
 		{"database read plus one table modify", claims{details: details(detail("cloudsql-main/order/*", "read"), detail("cloudsql-main/order/public/jobs", "modify"))},
 			"UPDATE jobs SET state = 'failed' WHERE id = 1", true, true, "public.jobs:update", ""},
@@ -814,7 +814,7 @@ func TestReleaseDropsRole(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := tempRoles()
-		if len(got) != 1 || !strings.Contains(got[0], `"sub":"user-1234567890"`) || !strings.Contains(got[0], `"client":"poseidon-session"`) {
+		if len(got) != 1 || !strings.Contains(got[0], `"sub":"user-1234567890"`) || !strings.Contains(got[0], `"client":"agent-session"`) {
 			t.Fatalf("want one commented role shared by both connections, got %v", got)
 		}
 		a.Close(ctx)
@@ -827,7 +827,7 @@ func TestReleaseDropsRole(t *testing.T) {
 
 		role := strings.Fields(got[0])[0]
 		want := []string{
-			"role created " + role + " user-1234567890 " + defaultUser + " poseidon-session",
+			"role created " + role + " user-1234567890 " + defaultUser + " agent-session",
 			"disconnect " + role + " client closed", "disconnect " + role + " client closed",
 			"role dropped " + role + " last connection closed",
 		}
@@ -1377,7 +1377,7 @@ func TestConnectorEnvironments(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(statusFile, []byte("Rapidata test is not connected: open Settings → Connections\n"), 0o600); err != nil {
+	if err := os.WriteFile(statusFile, []byte("test is not connected: open Settings → Connections\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -1387,7 +1387,7 @@ func TestConnectorEnvironments(t *testing.T) {
 		db      string
 		wantErr string // substring of the client's error; empty: SELECT works
 	}{
-		{"missing token file shows the status file", nil, "", "test/order", "Rapidata test is not connected: open Settings → Connections (SQLSTATE 28000)"},
+		{"missing token file shows the status file", nil, "", "test/order", "test is not connected: open Settings → Connections (SQLSTATE 28000)"},
 		{"token written later is picked up", &claims{}, "", "test/order", ""},
 		{"instance-qualified address", &claims{}, "", "test/cloudsql-main/assignment", ""},
 		{"bare database names the environments", &claims{}, "", "order", "use <env>/<db>; environments: test"},
@@ -1396,7 +1396,7 @@ func TestConnectorEnvironments(t *testing.T) {
 			"FATAL: pgauth: no access to cloudsql-main/order for nobody@example.com: no binding grants it. Ask in #data-access for a binding. (SQLSTATE 28000)"},
 		{"denial passes through on the IDE port", &claims{user: "nobody@example.com"}, "test", "assignment",
 			"FATAL: pgauth: no access to cloudsql-main/assignment for nobody@example.com: no binding grants it. Ask in #data-access for a binding. (SQLSTATE 28000)"},
-		{"expired token shows the status file", &claims{expired: true}, "", "test/order", "Rapidata test is not connected"},
+		{"expired token shows the status file", &claims{expired: true}, "", "test/order", "test is not connected"},
 		{"fixed again", &claims{}, "", "test/order", ""},
 		{"bare name on the test IDE port", &claims{}, "test", "order", ""},
 		{"instance name on the test IDE port", &claims{}, "test", "cloudsql-main/assignment", ""},
@@ -1503,7 +1503,7 @@ func (is *issuer) token(c claims) string {
 		panic(err)
 	}
 	if c.client == "" {
-		c.client = "poseidon-session"
+		c.client = "agent-session"
 	}
 	if c.audience == "" {
 		c.audience = audience
