@@ -112,6 +112,11 @@ spec:
 metadata: {name: x}
 spec: {rows: [{identifier: cloudsql-main/billing/*, actions: [read]}]}
 `, instances, []string{"a.yaml:1: row cloudsql-main/billing/* names a database that is not configured"}, nil},
+		{"alias for an action", header + "kind: PgRole\nmetadata: {name: &read read}\nspec: {rows: [{identifier: 'cloudsql-main/order/*', actions: [*read]}]}\n", instances, []string{"a.yaml:4: spec.rows[].actions must be plain strings"}, nil},
+		{"alias for a key", header + "kind: PgRole\nmetadata: {name: &rows rows}\nspec: {*rows : []}\n", instances, []string{"a.yaml:4: spec has a key that is not a plain string", "a.yaml:4: spec.rows is required"}, nil},
+		{"alias for a name", header + "kind: PgRoleBinding\nmetadata: {name: &admin x}\nspec: {roleRef: {kind: PgRole, name: *admin}, subjects: [{kind: User, name: *admin}]}\n", instances, []string{"spec.roleRef.name must be a non-empty string", "spec.subjects[].name must be a non-empty string"}, nil},
+		{"field given twice", header + "kind: PgRole\nmetadata: {name: x}\nspec:\n  rows: []\n  rows: [{identifier: '*', actions: [write]}]\n", instances, []string{"a.yaml:6: spec.rows is given twice"}, nil},
+		{"names that YAML reads as numbers", header + "kind: PgRole\nmetadata: {name: 2024}\nspec: {rows: []}\n---\n" + header + "kind: PgRoleBinding\nmetadata: {name: b}\nspec: {roleRef: {kind: PgRole, name: 2024}, subjects: [{kind: User, name: 1234}]}\n", instances, nil, nil},
 		{"empty file", "", instances, []string{"a.yaml:1: file has no PgRole or PgRoleBinding"}, nil},
 		{"file with only comments", "# bindings go here\n---\n", instances, []string{"a.yaml:1: file has no PgRole or PgRoleBinding"}, nil},
 		{"broken YAML", header + "kind: PgRole\nmetadata: {name: x\n", instances, []string{"a.yaml:2: yaml: line 2:"}, nil},

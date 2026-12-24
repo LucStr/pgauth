@@ -3,6 +3,7 @@
 package connect
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -70,8 +71,11 @@ type Connector struct {
 	disc      *discovery
 	access    string
 	accessExp time.Time
-	// refreshed is the latest refresh token; when Store cannot keep it, it is the only copy.
-	refreshed   string
+	// saved is the refresh token Store holds as far as this process knows. unsaved is a newer one that
+	// Store refused, so this is its only copy.
+	saved, unsaved string
+	// known is false when Store could not be read at the login made here: saved is then not used.
+	known       bool
 	storeWarned bool
 }
 
@@ -105,22 +109,16 @@ func (c *Connector) storeKey() string {
 	return c.opts.Issuer + " " + c.opts.ClientID + " " + c.opts.Resource
 }
 
-// Login runs the browser login now, ignoring any stored refresh token, and keeps its tokens.
+// Login runs the browser login now. It never uses the stored token, which stays until the new one
+// replaces it.
 func (c *Connector) Login(ctx context.Context) error {
 	c.mu.Lock()
-	c.access, c.refreshed = "", ""
-	c.mu.Unlock()
-	cleared := c.opts.Store.Delete(c.storeKey())
-	if _, err := c.Token(ctx); err != nil {
-		return err
-	}
-	c.mu.Lock()
 	defer c.mu.Unlock()
-	if cleared != nil && !c.storeWarned {
-		c.log.Warn("could not clear the stored refresh token", "env", c.opts.Env, "error", cleared)
-	}
-	return nil
+	return c.browserLogin(ctx)
 }
+
+// ErrRefreshUnavailable means the stored login could not be refreshed for now; a later try may work.
+var ErrRefreshUnavailable = errors.New("the stored login cannot be refreshed right now")
 
 // Token returns a database token valid for at least accessMargin, refreshing or logging in as needed.
 func (c *Connector) Token(ctx context.Context) (string, error) {
@@ -129,36 +127,76 @@ func (c *Connector) Token(ctx context.Context) (string, error) {
 	if c.access != "" && time.Until(c.accessExp) > accessMargin {
 		return c.access, nil
 	}
-	if c.disc == nil {
-		d, err := discover(ctx, c.opts.Issuer)
-		if err != nil {
-			return "", err
+	// Another round follows when another process changed the stored token during a refresh.
+	for round := 0; ; round++ {
+		if round == 3 {
+			return "", fmt.Errorf("%w: other processes keep changing it", ErrRefreshUnavailable)
 		}
-		c.disc = d
+		c.observe()
+		refreshToken := c.unsaved
+		if refreshToken == "" && c.known {
+			refreshToken = c.saved
+		}
+		if refreshToken == "" {
+			break
+		}
+		var tok *tokenResponse
+		err := c.discover(ctx)
+		if err == nil {
+			tok, err = c.refresh(ctx, c.disc, refreshToken)
+		}
+		if errors.Is(err, errInvalidGrant) {
+			if c.observe() {
+				continue
+			}
+			c.log.Info("the stored login is no longer valid", "env", c.opts.Env, "error", err)
+			break
+		}
+		if err != nil {
+			fix := "pgauth env login " + c.opts.Env
+			if c.opts.Env == "" { // the v0.4 format
+				fix = "pgauth env add <name> <host>"
+			}
+			return "", fmt.Errorf("%w: %w; if this persists, run `%s`", ErrRefreshUnavailable, err, fix)
+		}
+		if !c.observe() {
+			c.keep(tok)
+			return c.access, nil
+		}
 	}
-	refreshToken := c.refreshed
+	if err := c.browserLogin(ctx); err != nil {
+		return "", err
+	}
+	return c.access, nil
+}
+
+// observe reads Store, which decides: another process may have logged in again, refreshed or logged
+// out. A change drops this process's tokens. A keychain that cannot be read says nothing.
+func (c *Connector) observe() (changed bool) {
+	stored, err := c.opts.Store.Get(c.storeKey())
+	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return false
+	}
+	if stored == c.saved {
+		return false
+	}
+	// After a login made while Store could not be read, either one may be the newer: a new login decides.
+	c.known = c.known || c.access == ""
+	c.access, c.saved, c.unsaved = "", stored, ""
+	return true
+}
+
+// keep takes tok over; an issuer may leave the refresh token as it was. When saving fails, saved stays
+// what Store held, so that a change there is still seen.
+func (c *Connector) keep(tok *tokenResponse) {
+	c.access, c.accessExp = tok.AccessToken, accessExpiry(tok, time.Now())
+	refreshToken := cmp.Or(tok.RefreshToken, c.unsaved)
 	if refreshToken == "" {
-		refreshToken, _ = c.opts.Store.Get(c.storeKey())
+		return
 	}
-	var tok *tokenResponse
-	var err error
-	if refreshToken != "" {
-		tok, err = c.refresh(ctx, c.disc, refreshToken)
-		if err != nil {
-			c.log.Info("refresh failed, logging in again", "error", err)
-		}
-	}
-	if tok == nil {
-		if tok, err = c.login(ctx, c.disc); err != nil {
-			return "", err
-		}
-	}
-	c.access = tok.AccessToken
-	c.accessExp = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second)
-	if tok.RefreshToken != "" {
-		c.refreshed = tok.RefreshToken
-		err := c.opts.Store.Set(c.storeKey(), tok.RefreshToken)
-		if err != nil && !c.storeWarned {
+	if err := c.opts.Store.Set(c.storeKey(), refreshToken); err != nil {
+		c.unsaved = refreshToken
+		if !c.storeWarned {
 			c.storeWarned = true
 			msg := "no unlocked keychain; token kept in memory only and lost when this command exits; `pgauth connect` logs in itself"
 			if c.opts.Resident {
@@ -166,8 +204,63 @@ func (c *Connector) Token(ctx context.Context) (string, error) {
 			}
 			c.log.Warn(msg, "env", c.opts.Env, "error", err)
 		}
+		return
 	}
-	return c.access, nil
+	c.saved, c.unsaved, c.known = refreshToken, "", true
+}
+
+func (c *Connector) browserLogin(ctx context.Context) error {
+	if err := c.discover(ctx); err != nil {
+		return err
+	}
+	tok, err := c.login(ctx, c.disc)
+	if err != nil {
+		return err
+	}
+	// Should saving fail, the previous login in Store must not count as a change.
+	stored, err := c.opts.Store.Get(c.storeKey())
+	if c.known = err == nil || errors.Is(err, keyring.ErrNotFound); c.known {
+		c.saved = stored
+	}
+	c.unsaved = ""
+	if tok.RefreshToken == "" {
+		// The stored token is the previous login's and would bring it back.
+		if err := c.opts.Store.Delete(c.storeKey()); err == nil {
+			c.saved, c.known = "", true
+		} else if c.known && c.saved != "" {
+			return fmt.Errorf("cannot forget the previous login: %w", err)
+		} else {
+			c.log.Warn("could not clear the stored login; other commands may still use it", "env", c.opts.Env, "error", err)
+		}
+	}
+	c.keep(tok)
+	return nil
+}
+
+func (c *Connector) discover(ctx context.Context) error {
+	if c.disc != nil {
+		return nil
+	}
+	d, err := discover(ctx, c.opts.Issuer)
+	if err != nil {
+		return err
+	}
+	c.disc = d
+	return nil
+}
+
+// unknownLifetime is assumed for an access token whose response and claims name no expiry.
+const unknownLifetime = time.Minute
+
+// accessExpiry is from expires_in, else from the access token's exp claim, else unknownLifetime from now.
+func accessExpiry(tok *tokenResponse, now time.Time) time.Time {
+	if tok.ExpiresIn > 0 {
+		return now.Add(time.Duration(tok.ExpiresIn) * time.Second)
+	}
+	if exp, err := expiry(tok.AccessToken); err == nil && !exp.IsZero() {
+		return exp
+	}
+	return now.Add(unknownLifetime)
 }
 
 // Listener is one extra local address. In the environments format it names an Env, and names on

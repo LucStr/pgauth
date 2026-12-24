@@ -111,7 +111,11 @@ func (f *forwarder) handle(ctx context.Context, conn net.Conn) {
 	tok, err := t.up.tokens.Token(ctx)
 	if err != nil {
 		f.log.Error("no database token", "database", asked, "error", err)
-		fail(backend, "28000", "pgauth connect: "+err.Error())
+		code := "28000"
+		if errors.Is(err, ErrRefreshUnavailable) {
+			code = "08001"
+		}
+		fail(backend, code, "pgauth connect: "+err.Error())
 		return
 	}
 	up, err := dial(ctx, t.up)

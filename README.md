@@ -324,7 +324,8 @@ without it`, and `<env>/<instance>/<db>` never needs the API.
    `/v1/access`.
 
 `pgauth env list`, `env login <name>` (log in again) and `env remove <name>` (also deletes the
-keychain entry) manage environments. `connect.yaml` is `--config`, else `$PGAUTH_CONFIG`, else
+keychain entry) manage environments. A running `pgauth connect` follows an `env login` or `ls` elsewhere at its next
+refresh, once its current access token runs out; restart it after `env add` or `env remove`. `connect.yaml` is `--config`, else `$PGAUTH_CONFIG`, else
 `<user config dir>/pgauth/connect.yaml`; see [`connect.example.yaml`](connect.example.yaml) and
 [`examples/rapidata-test/connect.yaml`](examples/rapidata-test/connect.yaml).
 
@@ -335,7 +336,7 @@ a usable refresh token, and without an unlocked keychain keeps it in memory unti
 other commands there warn that their login ends when they exit) or from a file that something else keeps fresh (`token: {file, field,
 statusFile}`, re-read on every connection). The connector never runs a command
 ([ADR 0009](docs/adr/0009-tokens-from-login-or-file.md)). A missing, unreadable or expired token file
-fails only that connection, with `FATAL 28000` carrying the status file's text (or the path); the next
+fails only that connection (a stored login that cannot be refreshed right now: `FATAL 08001`), with `FATAL 28000` carrying the status file's text (or the path); the next
 connection reads the file again. A database without a binding fails with serve's own text, passed through unchanged:
 `no access to cloudsql-main/payment for luca@example.com: no binding grants it. <accessHelp>`, where
 the server's `accessHelp` says where to ask for access. `pgauth ls` shows the same help when nothing is
