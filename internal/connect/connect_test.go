@@ -108,7 +108,7 @@ func TestFileSource(t *testing.T) {
 		want, err     string
 	}{
 		{"missing, no status file", src, ptr(""), ptr(""), "", "token file " + tokenPath + " missing or expired"},
-		{"missing, status explains", src, nil, ptr("connect Rapidata in Settings\n"), "", "connect Rapidata in Settings"},
+		{"missing, status explains", src, nil, ptr("connect your account in Settings\n"), "", "connect your account in Settings"},
 		{"expired", src, ptr(`{"access_token":"` + stale + `"}`), ptr(""), "", "token file " + tokenPath + " missing or expired"},
 		{"unparsable", src, ptr(`{"access_token":`), nil, "", "token file " + tokenPath + " missing or expired"},
 		{"fixed, read again", src, ptr(`{"access_token":"` + fresh + `"}`), nil, fresh, ""},
@@ -239,15 +239,13 @@ func TestLegacy(t *testing.T) {
 	}
 }
 
-func TestExampleConfigsValidate(t *testing.T) {
-	for _, path := range []string{"../../connect.example.yaml", "../../examples/rapidata-test/connect.yaml"} {
-		f, err := LoadFile(path)
-		if err == nil {
-			err = f.Validate()
-		}
-		if err != nil || f.Legacy() {
-			t.Errorf("%s: %v (legacy %v)", path, err, f.Legacy())
-		}
+func TestExampleConfigValidates(t *testing.T) {
+	f, err := LoadFile("../../connect.example.yaml")
+	if err == nil {
+		err = f.Validate()
+	}
+	if err != nil || f.Legacy() {
+		t.Errorf("%v (legacy %v)", err, f.Legacy())
 	}
 }
 

@@ -1,6 +1,6 @@
 # pgauth
 
-Scoped access to Rapidata's Postgres databases: who may read or write which database, decided and enforced by pgauth from role bindings.
+Scoped access to Postgres databases: who may read or write which database, decided and enforced by pgauth from role bindings.
 
 ## Language
 
@@ -77,5 +77,5 @@ The database name a client asks the connector for: `<env>/<db>` or `<env>/<insta
 _Avoid_: DSN, connection name
 
 **Instance**:
-One Postgres server pgauth can reach, such as the main Cloud SQL or the bidder cluster's Postgres. Database names are only unique within an instance.
+One Postgres server pgauth can reach, such as the main Cloud SQL or a second cluster's Postgres. Database names are only unique within an instance.
 _Avoid_: server, cluster, host

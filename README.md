@@ -326,8 +326,7 @@ without it`, and `<env>/<instance>/<db>` never needs the API.
 `pgauth env list`, `env login <name>` (log in again) and `env remove <name>` (also deletes the
 keychain entry) manage environments. A running `pgauth connect` follows an `env login` or `ls` elsewhere at its next
 refresh, once its current access token runs out; restart it after `env add` or `env remove`. `connect.yaml` is `--config`, else `$PGAUTH_CONFIG`, else
-`<user config dir>/pgauth/connect.yaml`; see [`connect.example.yaml`](connect.example.yaml) and
-[`examples/rapidata-test/connect.yaml`](examples/rapidata-test/connect.yaml).
+`<user config dir>/pgauth/connect.yaml`; see [`connect.example.yaml`](connect.example.yaml).
 
 **Tokens** come from a browser login (authorization code + PKCE; redirect
 `http://127.0.0.1:8250/callback`, `callbackPort: 0` for any free port; refresh token in the OS keychain,
